@@ -39,4 +39,4 @@ jobs:
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha')" = "$GITHUB_SHA"
           sha256sum startlytab-extension.zip > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" startlytab-extension.zip SHA256SUMS.txt --verify-tag --title "StartlyTab $RELEASE_TAG" --notes-file docs/releases/1.0.12.md
+          gh release create "$RELEASE_TAG" startlytab-extension.zip SHA256SUMS.txt --verify-tag --title "StartlyTab $RELEASE_TAG" --notes-file docs/releases/1.0.13.md

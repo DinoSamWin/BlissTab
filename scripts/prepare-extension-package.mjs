@@ -25,6 +25,7 @@ const reviewOnlyArtifacts = [
 for (const relativePath of reviewOnlyArtifacts) {
   fs.rmSync(path.join(distDir, relativePath), { force: true });
 }
+fs.rmSync(path.join(distDir, 'downloads'), { recursive: true, force: true });
 fs.rmSync(path.join(distDir, 'privacy'), { recursive: true, force: true });
 
 function removeFinderMetadata(directory) {

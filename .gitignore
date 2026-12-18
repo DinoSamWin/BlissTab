@@ -46,3 +46,6 @@ supabase/.temp/
 
 # Local operational reports are not application source.
 growth/
+
+# Verified public extension artifact, also available without GitHub Actions.
+!public/downloads/startlytab-extension.zip
