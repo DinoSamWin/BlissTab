@@ -10,12 +10,15 @@ import {
   selectBestCandidate,
   validatePerspectiveCandidate
 } from "./perspectiveEngine";
+import { LOCAL_AI_CACHE_VERSION } from './localGemmaConfig';
+import { clearEnvironmentCacheScope, resolveEnvironmentCacheScope } from './perspectiveEnvironmentCache';
 import { requestAiCompletion } from "./aiApiService";
-import { isTooSimilar } from "./perspectiveService";
+import { memoryCooldownReasons, recordPerspectiveAttempt, PERSPECTIVE_COOLDOWNS } from './perspectiveMemoryService';
+import { loadHistory, isTooSimilar } from "./perspectiveService";
 
 const BATCH_SIZE = 4;
 const FIRST_PAINT_BUDGET_MS = 1500;
-const REFILL_LEASE_MS = 45_000;
+const REFILL_LEASE_MS = 150_000;
 const MAX_POOL_ITEM_AGE_MS = 6 * 60 * 60 * 1000;
 const MAX_CONSECUTIVE_CACHE_SERVES = 3;
 const refillsInFlight = new Map<string, Promise<{ text: string; plan: PerspectivePlan }>>();
@@ -56,7 +59,7 @@ function compactHash(value: string): string {
 
 function getPoolKey(ctx: PerspectiveRouterContext, stateFingerprint: string): string {
   const localDate = (ctx.local_date || new Date().toLocaleDateString('en-CA')).replace(/-/g, '');
-  return `v5_pool_${localDate}_${compactHash(`${stateFingerprint}|${STARTLY_PROMPT_VERSION}`)}`;
+  return `v5_pool_${localDate}_${compactHash(`${LOCAL_AI_CACHE_VERSION}|${stateFingerprint}|${STARTLY_PROMPT_VERSION}`)}`;
 }
 
 function getPool(key: string): PerspectivePoolItem[] {
@@ -157,6 +160,7 @@ function createPerspectivePlan(ctx: PerspectiveRouterContext, state: PipelineSta
     allow_one_comma: true
   };
   applyPipelineStateToPlan(plan, state);
+  plan.environment_fingerprint = state.environmentFingerprint;
   return plan;
 }
 
@@ -187,13 +191,14 @@ function guardAgainstRecentDuplicate(
   result: { text: string; plan: PerspectivePlan },
   state: PipelineState
 ): { text: string; plan: PerspectivePlan } {
-  const history = ctx.recent_history || [];
-  if (!isTooSimilar(result.text, history)) return result;
+  const history = [...loadHistory(), ...(ctx.recent_history || [])];
+  if (!isTooSimilar(result.text, history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.similarText))
+    && memoryCooldownReasons(result.text, result.plan.cached_item?.semantic_core, history).length === 0) return result;
 
   console.warn('[GeminiService] Blocked a repeated perspective before display.');
-  const fallback = getStateAwareFallbackResult(ctx, { ...result.plan }, state);
+  const fallback = getStateAwareFallbackResult({ ...ctx, recent_history: history }, { ...result.plan }, state);
   // The fallback library uses least-recently-used selection if the full
-  // 14-day freshness window is exhausted. Returning the already-known repeat
+  // active freshness windows is exhausted. Returning the already-known repeat
   // here would make the duplicate guard self-defeating.
   return fallback;
 }
@@ -201,14 +206,15 @@ function guardAgainstRecentDuplicate(
 async function withFirstPaintBudget(
   generation: Promise<{ text: string; plan: PerspectivePlan }>,
   fallbackFactory: () => { text: string; plan: PerspectivePlan },
-  onBudgetExceeded?: () => void
+  onBudgetExceeded?: () => void,
+  budgetMs = FIRST_PAINT_BUDGET_MS
 ): Promise<{ text: string; plan: PerspectivePlan }> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const fallback = new Promise<{ text: string; plan: PerspectivePlan }>(resolve => {
     timeoutId = setTimeout(() => {
       onBudgetExceeded?.();
       resolve(fallbackFactory());
-    }, FIRST_PAINT_BUDGET_MS);
+    }, budgetMs);
   });
   try {
     return await Promise.race([generation, fallback]);
@@ -220,6 +226,7 @@ async function withFirstPaintBudget(
 // --- Main Generation Service ---
 
 export function clearAllPerspectivePools() {
+  clearEnvironmentCacheScope();
   try {
     const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -239,7 +246,8 @@ export async function generateSnippet(
   context: PerspectiveRouterContext,
   isManualRefresh: boolean = false,
   onChunk?: (text: string) => void,
-  batchSize?: number
+  batchSize?: number,
+  deliveryOptions?: { waitForModel?: boolean; firstPaintBudgetMs?: number }
 ): Promise<{ text: string, plan: PerspectivePlan, namespace?: string }> {
   try {
     const finalBatchSize = Math.max(1, Math.min(8, batchSize || BATCH_SIZE));
@@ -251,10 +259,13 @@ export async function generateSnippet(
         : (context.isManualRefresh ?? isManualRefresh) ? 'manual_refresh' : 'initial_open')
     };
 
+    const preliminary = resolveCompanionState(normalizedContext);
+    const environment = resolveEnvironmentCacheScope(preliminary.environmentFingerprint);
+    normalizedContext.isNewEnvironment = environment.changed;
     const pipeline = runCompanionPipeline(normalizedContext, normalizedContext.language, finalBatchSize);
     const plan = createPerspectivePlan(normalizedContext, pipeline.state);
 
-    const poolKey = getPoolKey(normalizedContext, pipeline.state.stateFingerprint);
+    const poolKey = getPoolKey(normalizedContext, `${pipeline.state.environmentFingerprint}|${environment.scopeId}`);
     const pool = getPool(poolKey);
 
     const poolSelection = selectBestCandidate(pool, pipeline.state, normalizedContext.recent_history || []);
@@ -262,7 +273,7 @@ export async function generateSnippet(
     const canServeFromCache = !normalizedContext.bypassPool
       && consecutiveCacheServes < MAX_CONSECUTIVE_CACHE_SERVES;
     if (poolSelection.selected && canServeFromCache) {
-      plan.cached_item = poolSelection.selected;
+      plan.cached_item = { ...poolSelection.selected, state_fingerprint: pipeline.state.stateFingerprint, environment_fingerprint: pipeline.state.environmentFingerprint };
       const remainingPool = poolSelection.accepted.filter(item => item !== poolSelection.selected);
       savePool(poolKey, remainingPool);
       setConsecutiveCacheServes(poolKey, consecutiveCacheServes + 1);
@@ -297,10 +308,11 @@ export async function generateSnippet(
       false,
       deliveryGate
     );
-    const generated = await withFirstPaintBudget(
+    const generated = deliveryOptions?.waitForModel ? await generation : await withFirstPaintBudget(
       generation,
       () => getStateAwareFallbackResult(normalizedContext, { ...plan }, pipeline.state),
-      () => { deliveryGate.open = false; }
+      () => { deliveryGate.open = false; },
+      deliveryOptions?.firstPaintBudgetMs
     );
     const guarded = guardAgainstRecentDuplicate(normalizedContext, generated, pipeline.state);
     return { ...guarded, namespace: pipeline.state.sceneResolution.scene };
@@ -358,7 +370,9 @@ async function fetchAndRefillPool(
   batchSize: number = BATCH_SIZE,
   resolvedState?: PipelineState,
   backgroundOnly: boolean = false,
-  deliveryGate: { open: boolean } = { open: true }
+  deliveryGate: { open: boolean } = { open: true },
+  repairAttempt: number = 0,
+  repairFeedback: Array<{ text: string; reasons: string[] }> = []
 ): Promise<{ text: string, plan: PerspectivePlan }> {
   const pipeline = resolvedState
     ? { ...buildCompanionPrompt(resolvedState, plan.language, batchSize), state: resolvedState }
@@ -367,15 +381,16 @@ async function fetchAndRefillPool(
 
   plan.full_system_prompt = systemPrompt;
   plan.full_user_prompt = userPrompt;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    console.log('[GeminiService] Requesting completion through the StartlyTab AI proxy.');
+    console.log('[GeminiService] Requesting completion from local Gemma.');
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      console.warn('[GeminiService] Request Timed Out (40s)');
+    timeoutId = setTimeout(() => {
+      console.warn('[GeminiService] Local generation timed out (120s)');
       controller.abort();
-    }, 40000); // Increased to 40s for large batches and slow proxy / DeepSeek V3
+    }, 120000); // Local GPUs can be slower; first paint still uses the existing 1.5s fallback.
 
     const response = await requestAiCompletion({
       messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }],
@@ -383,6 +398,7 @@ async function fetchAndRefillPool(
       max_tokens: finalBatchTokenBudget(batchSize),
       stream: true,
       purpose: 'perspective',
+      repair_feedback: repairFeedback,
     }, controller.signal);
 
     // Do NOT clear timeout here yet - wait until stream finishes or first item found
@@ -407,6 +423,7 @@ async function fetchAndRefillPool(
     // Loop to process stream
     (async () => {
       const newItems: PerspectivePoolItem[] = [];
+      const rejected: Array<{ text: string; reasons: string[] }> = [];
       let sseBuffer = '';
       let contentAccumulator = ''; // Reconstructed JSON string from LLM
 
@@ -489,8 +506,9 @@ async function fetchAndRefillPool(
                             [...batchHistory, ...(ctx.recent_history || [])]
                           );
 
+                          recordPerspectiveAttempt(parsedItem.text, parsedItem.semantic_core, validation.reasons);
                           if (validation.valid) {
-                            const item = validation.item;
+                            const item = { ...validation.item, environment_fingerprint: pipelineState.environmentFingerprint };
                             newItems.push(item);
 
                             if (
@@ -506,6 +524,7 @@ async function fetchAndRefillPool(
                               returnResolver({ text: item.text, plan });
                             }
                           } else {
+                            rejected.push({ text: parsedItem.text, reasons: validation.reasons });
                             console.debug('[PerspectiveValidator] Candidate rejected:', validation.reasons);
                           }
                         }
@@ -533,6 +552,14 @@ async function fetchAndRefillPool(
         console.warn('[Stream] Parse error:', e);
       } finally {
         clearTimeout(timeoutId);
+        // Log malformed output separately from shown content and give the
+        // local model one chance to repair its structure.
+        if (newItems.length === 0 && rejected.length === 0 && contentAccumulator.trim() && !controller.signal.aborted) {
+          const text = contentAccumulator.trim().slice(0, 500);
+          const reasons = ['invalid_json_or_incomplete_candidate'];
+          recordPerspectiveAttempt(text, undefined, reasons);
+          rejected.push({ text, reasons });
+        }
         // End of stream
         if (newItems.length > 0) {
           console.log(`[StartlyTab] Refilled pool with ${newItems.length} items.`);
@@ -548,6 +575,14 @@ async function fetchAndRefillPool(
           setConsecutiveCacheServes(poolKey, 0);
         }
 
+        if (!firstItemFound && newItems.length === 0 && repairAttempt === 0 && rejected.length > 0 && !controller.signal.aborted) {
+          // One bounded repair, with the actual rejection reasons. It can fill
+          // the next pool in the background after the existing first-paint fallback.
+          const repaired = await fetchAndRefillPool(ctx, { ...plan }, poolKey, onImmediateChunk,
+            1, pipelineState, backgroundOnly, deliveryGate, 1, rejected.slice(0, 2));
+          returnResolver(repaired);
+          return;
+        }
         if (backgroundOnly && !firstItemFound) {
           firstItemFound = true;
           const backgroundResult = newItems[0]
@@ -565,6 +600,7 @@ async function fetchAndRefillPool(
     return returnPromise;
 
   } catch (e) {
+    clearTimeout(timeoutId);
     console.error("Batch Fetch Failed", e);
     return getStateAwareFallbackResult(ctx, plan, resolvedState);
   }

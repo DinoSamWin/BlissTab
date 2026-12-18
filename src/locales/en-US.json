@@ -8,14 +8,15 @@
         "angry_label": "Captured your anger frequency...",
         "anxious_label": "Sensing your anxiety...",
         "sad_label": "Receiving your sadness signals...",
-        "exhausted_label": "Captured your fatigue..."
+        "exhausted_label": "Captured your fatigue...",
+        "new_perspective_desc": "Get a fresh thought to see this moment from a new angle."
     },
     "gateways": {
         "quick_access": "Quick Access",
-        "quick_access_desc": "Quick access links persistently displayed on the home page",
+        "quick_access_desc": "Add your frequently used links here for quick access from the home page.",
         "import": "Import",
         "new_group": "New Group",
-        "add_gateway": "Add Gateway",
+        "add_gateway": "Add Link",
         "edit": "EDIT",
         "done": "DONE",
         "delete_group": "Delete Group",
@@ -23,6 +24,16 @@
         "reorder_groups": "Reorder Groups",
         "reorder_groups_desc": "Quick Access stays pinned to the top while the rest can be rearranged.",
         "fixed_group": "Fixed",
-        "no_custom_groups": "Create another group to change the order."
+        "no_custom_groups": "Create another group to change the order.",
+        "expand": "Expand",
+        "drop_new_group": "Drop here to create a new group",
+        "create_desc": "Add a website to access it quickly from your workspace.",
+        "url": "URL",
+        "group": "Group",
+        "group_placeholder": "Enter new group name...",
+        "title_optional": "Title (Optional)",
+        "title_placeholder": "e.g. Daily news",
+        "logo_optional": "Custom Logo (Optional)",
+        "cancel": "Cancel"
     }
 }

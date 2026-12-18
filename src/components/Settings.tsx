@@ -14,7 +14,7 @@ import { fetchSubscriptionState, determineSubscriptionTier } from '../services/s
 import { fetchUserMembership, fetchUserSettings } from '../services/redeemService';
 import SubscriptionUpsellModal from './SubscriptionUpsellModal';
 import GatewayEditModal from './GatewayEditModal';
-import { Zap, Diamond, Briefcase, Download, Upload, FileJson, CreditCard, ExternalLink, Settings as SettingsIcon, History, AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
+import { Diamond, Download, Upload, FileJson, CreditCard, ExternalLink, Settings as SettingsIcon, History, AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
 import { exportUserData, parseImportData, parseInfinityImport } from '../services/exportImportService';
 import { getCustomerPortalUrl, getTransactionHistory, cancelSubscription, refundTransaction } from '../services/creemService';
 import { clearAllPerspectivePools } from '../services/geminiService';
@@ -29,7 +29,27 @@ interface SettingsProps {
   onSignOut: () => void;
 }
 
-const PlanBadge = ({ user }: { user: AppState['user'] }) => {
+const PLAN_BADGE_ASSETS = {
+  free: {
+    src: '/images/redesign/Free.png',
+    label: 'Free plan',
+    className: 'h-[28px] max-w-[100px] md:h-[30px] md:max-w-[108px]',
+  },
+  pro: {
+    src: '/images/redesign/StartlyPro.png',
+    label: 'Startly Pro plan',
+    className: 'h-[30px] max-w-[124px] md:h-[32px] md:max-w-[136px]',
+  },
+  lifetime: {
+    src: '/images/redesign/Lifetime.png',
+    label: 'Lifetime plan',
+    className: 'h-[28px] max-w-[108px] md:h-[30px] md:max-w-[116px]',
+  },
+} as const;
+
+type PlanBadgeVariant = keyof typeof PLAN_BADGE_ASSETS;
+
+const PlanBadge = ({ user, previewPlan }: { user: AppState['user']; previewPlan?: PlanBadgeVariant }) => {
   const navigateToSubscription = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -40,41 +60,32 @@ const PlanBadge = ({ user }: { user: AppState['user'] }) => {
   const isSubscribed = user?.isSubscribed;
 
   // Determine effective plan for display
-  const effectivePlan = isSubscribed ? (plan === 'lifetime' ? 'lifetime' : 'pro') : 'free';
+  const effectivePlan = previewPlan || (isSubscribed ? (plan === 'lifetime' ? 'lifetime' : 'pro') : 'free');
+  const asset = PLAN_BADGE_ASSETS[effectivePlan];
 
-  const commonClasses = "flex items-center gap-1.5 px-2.5 py-1 rounded-full border shadow-sm ml-3 self-center transition-all hover:scale-105 active:scale-95 cursor-pointer group";
-
-  if (effectivePlan === 'lifetime') {
-    return (
-      <button onClick={navigateToSubscription} className={`${commonClasses} bg-[#1a1a1a] text-[#FFD700] border-[#FFD700]/30`}>
-        <Briefcase size={14} className="fill-[#FFD700]/10" strokeWidth={2.5} />
-        <span className="text-[10px] font-bold tracking-wider uppercase">Lifetime</span>
-      </button>
-    );
-  }
-
-  if (effectivePlan === 'pro') {
-    return (
-      <button onClick={navigateToSubscription} className={`${commonClasses} bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-700/50`}>
-        <Diamond size={14} className="fill-amber-400/20" strokeWidth={2.5} />
-        <span className="text-[10px] font-bold tracking-wider uppercase">Pro</span>
-      </button>
-    );
-  }
-
-  // Free
   return (
-    <button onClick={navigateToSubscription} className={`${commonClasses} bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-700 hover:border-indigo-500/30 dark:hover:border-indigo-500/30`}>
-      <Zap size={14} className="fill-gray-400/20" strokeWidth={2.5} />
-      <span className="text-[10px] font-bold tracking-wider uppercase">Free</span>
+    <button
+      onClick={navigateToSubscription}
+      aria-label={`${asset.label}. Open subscription page`}
+      className="ml-2.5 shrink-0 self-center rounded-full transition-all hover:scale-105 hover:opacity-95 active:scale-95"
+    >
+      <img
+        src={asset.src}
+        alt={asset.label}
+        className={`block w-auto object-contain ${asset.className}`}
+        loading="eager"
+        decoding="async"
+      />
     </button>
   );
 };
 
 const Settings: React.FC<SettingsProps> = ({ isOpen, onClose, state, updateState, addToast, onSignIn, onSignOut }) => {
+  const isDev = import.meta.env.DEV;
   const [newUrl, setNewUrl] = useState('');
   const [newPrompt, setNewPrompt] = useState('');
   const [activeTab, setActiveTab] = useState<'links' | 'snippets' | 'data' | 'language' | 'redeem' | 'account'>('links');
+  const [planBadgePreview, setPlanBadgePreview] = useState<'actual' | PlanBadgeVariant>('actual');
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [isFetchingMetadata, setIsFetchingMetadata] = useState(false);
   const [pendingLinkId, setPendingLinkId] = useState<string | null>(null);
@@ -253,6 +264,14 @@ const Settings: React.FC<SettingsProps> = ({ isOpen, onClose, state, updateState
   }, [state.links]);
 
   if (!isOpen) return null;
+
+  const displayedPlanPreview = planBadgePreview === 'actual' ? undefined : planBadgePreview;
+  const planPreviewOptions: Array<{ value: 'actual' | PlanBadgeVariant; label: string }> = [
+    { value: 'actual', label: 'Actual' },
+    { value: 'free', label: 'Free' },
+    { value: 'pro', label: 'Pro' },
+    { value: 'lifetime', label: 'Lifetime' },
+  ];
 
   const handleAddLink = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -810,9 +829,28 @@ const Settings: React.FC<SettingsProps> = ({ isOpen, onClose, state, updateState
           <div>
             <div className="flex items-center">
               <h2 className="logo-text text-4xl md:text-5xl font-normal text-gray-800 dark:text-gray-100 tracking-tight">{BRAND_CONFIG.name}</h2>
-              <PlanBadge user={state.user} />
+              <PlanBadge user={state.user} previewPlan={displayedPlanPreview} />
             </div>
             <p className="text-[10px] font-bold text-indigo-500 uppercase tracking-[0.3em] mt-2">{BRAND_CONFIG.slogan}</p>
+            {isDev && (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-[9px] font-bold uppercase tracking-[0.18em] text-gray-400">Badge Preview</span>
+                {planPreviewOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setPlanBadgePreview(option.value)}
+                    className={`rounded-full border px-3 py-1 text-[9px] font-bold uppercase tracking-[0.16em] transition-all ${
+                      planBadgePreview === option.value
+                        ? 'border-indigo-500 bg-indigo-500 text-white'
+                        : 'border-black/10 bg-white/70 text-gray-500 hover:border-indigo-300 hover:text-indigo-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-gray-400 dark:hover:border-indigo-400/40 dark:hover:text-indigo-300'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <button onClick={onClose} className="p-4 bg-gray-50 dark:bg-white/5 hover:bg-gray-100 dark:hover:bg-white/10 rounded-2xl transition-all active:scale-95">
             <svg className="w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M6 18L18 6M6 6l12 12" /></svg>
@@ -821,13 +859,13 @@ const Settings: React.FC<SettingsProps> = ({ isOpen, onClose, state, updateState
 
         {/* Tab Navigation - Sticky */}
         <div className="flex px-12 border-b border-black/5 dark:border-white/5 no-scrollbar overflow-x-auto flex-shrink-0 sticky top-0 z-10 bg-white dark:bg-[#0F0F0F]">
-          {['links', 'snippets', 'data', 'language', 'redeem', 'account'].map((tab) => (
+          {['links', 'snippets', 'language', 'redeem', 'account'].map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab as any)}
               className={`py-6 px-1 mr-10 whitespace-nowrap text-[10px] font-bold uppercase tracking-[0.2em] transition-all border-b-2 ${activeTab === tab ? 'border-indigo-500 text-indigo-500' : 'border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'}`}
             >
-              {tab === 'links' ? 'Gateways' : tab === 'snippets' ? 'Intentions' : tab === 'redeem' ? 'Redeem Code' : tab === 'data' ? 'Data' : tab}
+              {tab === 'links' ? 'Gateways' : tab === 'snippets' ? 'Intentions' : tab === 'redeem' ? 'Redeem Code' : tab}
             </button>
           ))}
         </div>
@@ -889,7 +927,7 @@ const Settings: React.FC<SettingsProps> = ({ isOpen, onClose, state, updateState
                           <div className="flex-1">
                             <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100 mb-2">Gateway limit reached</h3>
                             <p className="text-xs text-gray-600 dark:text-gray-400 mb-4 leading-relaxed">
-                              You've reached the maximum of 5 gateways on the free plan. Upgrade to unlock unlimited gateways and organize all your important destinations.
+                              You've reached the maximum of {SUBSCRIPTION_LIMITS.GATEWAYS.FREE} gateways on the free plan. Upgrade or redeem a code to unlock unlimited gateways and organize all your important destinations.
                             </p>
                             <button
                               onClick={() => {

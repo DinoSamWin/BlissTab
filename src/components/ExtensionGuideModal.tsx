@@ -30,7 +30,7 @@ const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ isOpen, onClo
 
                 <div className="p-10 pb-8 text-center flex flex-col items-center">
                     <h3 className="serif text-3xl text-gray-900 dark:text-gray-100 italic mb-2">Almost there!</h3>
-                    <p className="text-sm text-gray-500 dark:text-gray-400">Complete the installation in two clicks.</p>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">Unzip the download, then load its folder in Chrome.</p>
 
                     {/* Drag & Drop Animation Area - Adjusted height and scaling to ensure visibility */}
                     <div className="mt-8 mb-8 relative w-full h-44 bg-gray-50 dark:bg-white/[0.02] rounded-[2rem] overflow-hidden border border-black/5 dark:border-white/5 flex items-center justify-center">
@@ -64,7 +64,7 @@ const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ isOpen, onClo
                         <div className="absolute w-12 h-14 bg-white dark:bg-indigo-500 rounded-lg shadow-xl flex items-center justify-center flex-col gap-1 border border-indigo-500/20 animate-drag">
                             <div className="w-6 h-1 bg-indigo-500/20 dark:bg-white/20 rounded-full"></div>
                             <div className="w-4 h-1 bg-indigo-500/10 dark:bg-white/10 rounded-full"></div>
-                            <span className="text-[8px] font-bold text-indigo-600 dark:text-white mt-1">CRX</span>
+                            <span className="text-[8px] font-bold text-indigo-600 dark:text-white mt-1">ZIP</span>
                         </div>
                     </div>
 
@@ -94,8 +94,8 @@ const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ isOpen, onClo
                         <div className="flex gap-4">
                             <div className="w-6 h-6 shrink-0 rounded-lg bg-indigo-500/10 dark:bg-indigo-500/20 flex items-center justify-center text-indigo-600 dark:text-indigo-400 font-bold text-[10px]">3</div>
                             <div>
-                                <h4 className="text-xs font-bold text-gray-900 dark:text-gray-100 uppercase tracking-widest">Drag & Drop</h4>
-                                <p className="text-xs text-gray-400 mt-1">Drop the downloaded .crx file.</p>
+                                <h4 className="text-xs font-bold text-gray-900 dark:text-gray-100 uppercase tracking-widest">Load unpacked</h4>
+                                <p className="text-xs text-gray-400 mt-1">Unzip the downloaded file, click Load unpacked, and choose the extracted folder.</p>
                             </div>
                         </div>
                     </div>

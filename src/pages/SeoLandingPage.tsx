@@ -186,7 +186,7 @@ const SeoLandingPage: React.FC = () => {
                         
                         <div className="relative z-10">
                             <h2 className="font-serif text-4xl lg:text-5xl mb-6 font-bold text-indigo-950">Ready to find your calm?</h2>
-                            <p className="text-xl text-indigo-800/80 mb-10 max-w-xl mx-auto">Join thousands of others who have transformed their browser from a source of stress into a sanctuary.</p>
+                            <p className="text-xl text-indigo-800/80 mb-10 max-w-xl mx-auto">Turn your browser from a source of stress into a calmer place to begin the next task.</p>
                             <Link 
                                 to="https://chrome.google.com/webstore/detail/pfjfdnaopfaampmgaalfafhodcafbelm"
                                 target="_blank"

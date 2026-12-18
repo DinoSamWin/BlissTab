@@ -12,8 +12,6 @@ interface CachedMetadata extends SiteMetadata {
 import { canonicalizeUrl, extractHostname } from './urlCanonicalService';
 import { upsertGatewayMetadataIfMissing, fetchGatewayMetadata } from './supabaseService';
 
-declare const chrome: any;
-
 // 缓存键名和配置
 const CACHE_STORAGE_KEY = 'focus_tab_metadata_cache';
 const CACHE_EXPIRY_DAYS = 30; // 缓存有效期 30 天
@@ -132,16 +130,6 @@ function formatDomainAsTitle(domain: string): string {
   return mainPart.charAt(0).toUpperCase() + mainPart.slice(1);
 }
 
-// 超时工具函数
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error('Timeout')), timeoutMs)
-    )
-  ]);
-}
-
 // 提取一级域名（用于回退）
 function extractRootDomain(domain: string): string | null {
   const parts = domain.split('.');
@@ -209,39 +197,6 @@ async function fetchFavicon(domain: string): Promise<string> {
   // 最终回退：使用 Google 服务（通常可用）
   return googleFavicon;
 }
-
-
-// 提取相对路径
-function resolveUrl(baseUrl: string, relativeUrl: string): string {
-  try {
-    return new URL(relativeUrl, baseUrl).toString();
-  } catch {
-    return relativeUrl;
-  }
-}
-
-async function fetchPageMetadata(url: string): Promise<{ title?: string; icon?: string }> {
-  // Only the extension performs direct metadata fetches for arbitrary sites.
-  // The web app intentionally avoids third-party HTML proxy services here.
-  const isExtension = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id;
-
-  if (isExtension) {
-    try {
-      const response = await withTimeout(fetch(url, { method: 'GET' }), 3000);
-      if (response.ok) {
-        const htmlContent = await response.text();
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(htmlContent, 'text/html');
-        return extractMetadataFromDoc(doc, url);
-      }
-    } catch (e) {
-      console.log('Direct metadata fetch failed; using favicon/cloud fallback only:', e);
-    }
-  }
-
-  return {};
-}
-
 export async function fetchSiteMetadata(url: string, onBackgroundUpdate?: (metadata: SiteMetadata) => void): Promise<SiteMetadata | null> {
   try {
     // Canonicalize URL (used for cache + cloud dedupe)
@@ -315,78 +270,24 @@ export async function fetchSiteMetadata(url: string, onBackgroundUpdate?: (metad
   }
 }
 
-// Helper to extract metadata from parsed DOM
-function extractMetadataFromDoc(doc: Document, baseUrl: string): { title?: string; icon?: string } {
-  const result: { title?: string; icon?: string } = {};
-
-  // --- 1. Extract Title ---
-  // 优先级1: og:site_name
-  const ogSiteName = doc.querySelector('meta[property="og:site_name"]')?.getAttribute('content');
-  if (ogSiteName) {
-    result.title = ogSiteName;
-  } else {
-    // 优先级2: application-name
-    const appName = doc.querySelector('meta[name="application-name"]')?.getAttribute('content');
-    if (appName) {
-      result.title = appName;
-    } else {
-      // 优先级3: title tag
-      const title = doc.querySelector('title')?.textContent;
-      if (title) {
-        result.title = title.replace(/\s*[-|]\s*.+$/, '').trim();
-      }
-    }
-  }
-
-  // --- 2. Extract Icon ---
-  // Look for link rel="icon", "shortcut icon", "apple-touch-icon"
-  const iconSelectors = [
-    'link[rel="apple-touch-icon"]',
-    'link[rel="icon"]',
-    'link[rel="shortcut icon"]'
-  ];
-
-  for (const selector of iconSelectors) {
-    const el = doc.querySelector(selector);
-    const href = el?.getAttribute('href');
-    if (href) {
-      result.icon = resolveUrl(baseUrl, href);
-      break; // Found the best one (selectors are ordered by priority)
-    }
-  }
-
-  return result;
-}
-
 // 抽取后台更新逻辑
 function refreshMetadataInBackground(canonicalUrl: string, domain: string, cacheKey: string, currentData: SiteMetadata, onUpdate?: (metadata: SiteMetadata) => void) {
   Promise.all([
-    fetchFavicon(domain),              // 1. Google / direct favicon
-    fetchPageMetadata(canonicalUrl),   // 2. Direct HTML parsing in extension context
-    fetchGatewayMetadata(canonicalUrl) // 3. Supabase global metadata (fallback)
-  ]).then(async ([apiFavicon, pageMeta, cloudMeta]) => {
+    fetchFavicon(domain),              // 1. Render-safe Google / direct favicon
+    fetchGatewayMetadata(canonicalUrl) // 2. Supabase global metadata (fallback)
+  ]).then(async ([apiFavicon, cloudMeta]) => {
 
-    // Priority for title: HTML > Cloud > Current
+    // Direct arbitrary-site fetches require broad host permissions. Keep the
+    // reviewed extension permission set narrow and use cloud metadata instead.
     let finalTitle = currentData.title;
-    if (pageMeta.title) {
-      finalTitle = pageMeta.title; // HTML parsing succeeded
-    } else if (cloudMeta?.title) {
-      finalTitle = cloudMeta.title; // Fallback to cloud metadata
+    if (cloudMeta?.title) {
+      finalTitle = cloudMeta.title;
       console.log(`[Metadata] Using cloud metadata for title: ${finalTitle}`);
     }
 
     let finalIcon = apiFavicon; // 默认使用 API 的结果 (通常比较稳)
 
-    // 如果 HTML 解析到了 Icon，优先验证并使用它 (因为这通常是该网站特定的，更准确)
-    if (pageMeta.icon) {
-      const isHtmlIconValid = await verifyImageLoads(pageMeta.icon, 1500);
-      if (isHtmlIconValid) {
-        finalIcon = pageMeta.icon;
-      }
-    }
-
-    // Fallback to cloud metadata icon if HTML parsing failed
-    if (!pageMeta.icon && cloudMeta?.icon) {
+    if (cloudMeta?.icon) {
       const isCloudIconValid = await verifyImageLoads(cloudMeta.icon, 1500);
       if (isCloudIconValid) {
         finalIcon = cloudMeta.icon;

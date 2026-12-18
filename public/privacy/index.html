@@ -282,8 +282,6 @@
                     <h3>User-Triggered Browser Data &amp; Imports</h3>
                     <ul>
                         <li>Bookmarks, only when you use bookmark import</li>
-                        <li>Links extracted from supported third-party start pages, only when you trigger an import</li>
-                        <li>Installed extension state, checked only to verify supported import sources</li>
                         <li>Current tab URL, title, and favicon, only when you add the active page</li>
                         <li>Website title, icon, or favicon requests for shortcuts you save</li>
                     </ul>
@@ -300,7 +298,7 @@
                     <h3>Search Queries</h3>
                     <ul>
                         <li>Search terms entered into the StartlyTab search bar</li>
-                        <li>Queries are sent to your selected search engine or Chrome&#39;s default search flow when you search</li>
+                        <li>Queries are sent to Chrome&#39;s default search flow when you keep the default browser mode, or to the provider you choose after you switch search engines</li>
                     </ul>
                 </div>
                 <div class="card">
@@ -338,9 +336,9 @@
             <div class="box">
                 <ul style="padding-left:1.5rem; font-size:0.95rem;">
                     <li style="margin-bottom:1rem;"><strong>Sign-in and account management:</strong> Authenticate you, keep you signed in, and restore your synced workspace.</li>
-                    <li style="margin-bottom:1rem;"><strong>Shortcut management &amp; imports:</strong> Save, sync, import, edit, export, and display your saved links and custom logos. Bookmarks or supported start pages are read only when you trigger an import.</li>
-                    <li style="margin-bottom:1rem;"><strong>Search routing:</strong> Send search queries to your selected search engine or Chrome&#39;s default search flow. StartlyTab does not intentionally store a separate searchable history of those queries.</li>
-                    <li style="margin-bottom:1rem;"><strong>AI generation and chat:</strong> Send prompts, selected settings, recent history, optional context summaries, and any freeform text you submit to the configured AI provider in order to generate responses.</li>
+                    <li style="margin-bottom:1rem;"><strong>Shortcut management &amp; imports:</strong> Save, sync, import, edit, export, and display your saved links and custom logos. Bookmarks are read only when you explicitly trigger bookmark import.</li>
+                    <li style="margin-bottom:1rem;"><strong>Search routing:</strong> By default, StartlyTab uses Chrome&#39;s default search flow in the extension. If you switch to another search provider, your queries are sent to that provider instead. StartlyTab does not intentionally store a separate searchable history of those queries.</li>
+                    <li style="margin-bottom:1rem;"><strong>AI generation and chat:</strong> Model files download automatically when the workspace initializes and are cached by your browser. While Gemma is downloading or unavailable, prompts and conversation text are processed through our server-side AI API. Once Gemma is ready, new requests run on your device; a local inference failure may use the API again. Saved or synced output still follows your account sync settings.</li>
                     <li style="margin-bottom:1rem;"><strong>Billing and entitlements:</strong> Verify subscriptions, redemption status, transaction references, and payment-related access.</li>
                     <li style="margin-bottom:1rem;"><strong>Security and operations:</strong> Maintain caches, prevent sync issues, and send verification or password-reset emails.</li>
                 </ul>
@@ -358,7 +356,7 @@
                     <li style="margin-bottom:1rem;"><strong>In the cloud:</strong> Supabase may store synced account data, gateway overrides, uploaded gateway logos, subscription or membership state, and optional feedback submitted through our backend.</li>
                     <li style="margin-bottom:1rem;"><strong>Payment processing:</strong> Creem handles checkout and billing portal flows. StartlyTab receives subscription status, transaction references, and limited billing-support metadata rather than full payment card numbers.</li>
                     <li style="margin-bottom:1rem;"><strong>Cloud retention:</strong> Account-linked synced records are generally kept while your account remains active and until you delete them or request deletion, unless longer retention is required for security, fraud prevention, or legal compliance.</li>
-                    <li style="margin-bottom:1rem;"><strong>Retention examples:</strong> Local perspective history is trimmed to recent entries, emotion logs are kept for up to 30 days, and metadata caches expire automatically over time.</li>
+                    <li style="margin-bottom:1rem;"><strong>Retention examples:</strong> Local perspective history is retained for up to 90 days with a 5,000-entry limit to avoid repetition. A separate local diagnostic log keeps up to 200 generated candidates and rejection reasons for 7 days. Emotion logs are kept for up to 30 days, and metadata caches expire automatically over time.</li>
                     <li style="margin-bottom:1rem;"><strong>Security:</strong> Data sent over the network is intended to use HTTPS/TLS. Access to synced cloud records is controlled by backend rules and service-provider safeguards.</li>
                 </ul>
             </div>
@@ -382,20 +380,24 @@
                     </thead>
                     <tbody>
                         <tr>
+                            <td>Cloud AI providers (DeepSeek, SiliconFlow or Zhipu, according to server configuration)</td>
+                            <td>Process generation prompts and conversation text while local Gemma is downloading or unavailable. API keys stay on our server. Provider processing and retention are governed by the provider&#39;s policies.</td>
+                        </tr>
+                        <tr>
                             <td>Google / Firebase / Chrome services</td>
                             <td>Google sign-in, Firebase authentication, Chrome Search API when you use browser/default search mode, and Google favicon lookups for saved shortcuts.</td>
                         </tr>
                         <tr>
                             <td>Search engines you choose</td>
-                            <td>Search terms are sent to the engine you select in StartlyTab when you run a search.</td>
+                            <td>When you switch away from browser-default mode, search terms are sent to the engine you select when you run a search.</td>
                         </tr>
                         <tr>
                             <td>Supabase</td>
                             <td>Cloud sync, database records, backend functions, and storage for user-uploaded gateway logos.</td>
                         </tr>
                         <tr>
-                            <td>AI providers (such as DeepSeek, SiliconFlow, or ZhipuAI, depending on configuration)</td>
-                            <td>Process prompts, optional context summaries, recent history, and any freeform text you submit to AI features in order to generate responses.</td>
+                            <td>Model file hosting (Hugging Face and its delivery infrastructure)</td>
+                            <td>Deliver Gemma model files during the initial download or after browser cache eviction. The file host receives ordinary download connection information, such as your IP address; it does not receive your AI prompts or chat text.</td>
                         </tr>
                         <tr>
                             <td>Creem</td>
@@ -406,8 +408,8 @@
                             <td>Transactional emails such as verification, password reset, and payment-support notifications.</td>
                         </tr>
                         <tr>
-                            <td>Websites you save or supported import sources</td>
-                            <td>When you add or import shortcuts, StartlyTab may request those pages or parse supported start pages to extract URLs, titles, or icons.</td>
+                            <td>Websites you save</td>
+                            <td>When you add or update shortcuts, StartlyTab may request those pages to retrieve titles, icons, or favicon-related metadata.</td>
                         </tr>
                     </tbody>
                 </table>
@@ -422,7 +424,7 @@
             <div class="box">
                 <ul style="padding-left:1.5rem; font-size:0.95rem;">
                     <li style="margin-bottom:1rem;"><strong>Context-aware mode is optional:</strong> You can use StartlyTab in basic mode without enabling the optional browser-state signals described above.</li>
-                    <li style="margin-bottom:1rem;"><strong>Imports are user-triggered:</strong> Bookmark import, supported start-page import, active-tab capture, and similar browser-data access only happen when you explicitly use those features.</li>
+                    <li style="margin-bottom:1rem;"><strong>Imports are user-triggered:</strong> Bookmark import, active-tab capture, and similar browser-data access only happen when you explicitly use those features.</li>
                     <li style="margin-bottom:1rem;"><strong>AI features are optional:</strong> Freeform prompts, venting/chat, and context-aware AI processing only happen when you actively use those features.</li>
                     <li style="margin-bottom:1rem;"><strong>Local data:</strong> You can remove local app data on this device by clearing your browser storage for StartlyTab or uninstalling the extension. Where available, StartlyTab settings may also help you reset local data.</li>
                     <li style="margin-bottom:1rem;"><strong>Synced account data:</strong> If you want cloud data deleted, contact <a href="mailto:support@startlytab.com">support@startlytab.com</a>. We use that request to remove account-linked synced records that are not required to be retained for security, fraud prevention, or legal compliance.</li>
@@ -437,7 +439,7 @@
         </div>
 
         <footer>
-            <p>Last updated: May 13, 2026</p>
+            <p>Last updated: December 18, 2026</p>
             <p><a href="mailto:support@startlytab.com">support@startlytab.com</a></p>
         </footer>
     </div>

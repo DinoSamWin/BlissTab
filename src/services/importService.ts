@@ -1,208 +1,102 @@
-import { QuickLink } from '../types';
+import type { QuickLink } from '../types';
 
 /**
- * Service to handle importing bookmarks and shortcuts from various sources.
+ * Service to handle user-triggered bookmark imports for Gateways.
  */
-
-// Helper to flatten bookmark tree
-const flattenBookmarks = (nodes: any[]): { title: string; url: string }[] => {
-    let results: { title: string; url: string }[] = [];
-    for (const node of nodes) {
-        if (node.url) {
-            // Only include http/https links to avoid parsing errors
-            if (node.url.startsWith('http')) {
-                results.push({ title: node.title || 'Untitled', url: node.url });
-            }
-        }
-        if (node.children) {
-            results = results.concat(flattenBookmarks(node.children));
-        }
-    }
-    return results;
-};
 
 const isExtensionEnv = typeof chrome !== 'undefined' && !!chrome.runtime && !!chrome.runtime.id;
 
+export interface BookmarkImportItem {
+    title: string;
+    url: string;
+    category: string;
+    folderPath: string[];
+}
+
+interface BookmarkTreeNodeLike {
+    title?: string;
+    url?: string;
+    children?: BookmarkTreeNodeLike[];
+}
+
+const DEFAULT_IMPORT_GROUP = 'Imported Bookmarks';
+const FOLDER_PATH_SEPARATOR = ' / ';
+
+const getFolderName = (title?: string): string | null => {
+    const trimmed = title?.trim();
+    return trimmed ? trimmed : null;
+};
+
 /**
- * Fetches all bookmarks from the browser (Chrome).
+ * Recursively walks Chrome's complete bookmark tree while retaining the folder
+ * hierarchy. The app currently has one grouping level, so nested folders are
+ * represented with their full path (for example "Bookmarks bar / Work / Docs").
  */
-export const fetchChromeBookmarks = async (): Promise<{ title: string; url: string }[]> => {
+export const flattenBookmarks = (
+    nodes: BookmarkTreeNodeLike[],
+    parentPath: string[] = [],
+): BookmarkImportItem[] => {
+    const results: BookmarkImportItem[] = [];
+
+    for (const node of nodes) {
+        if (node.url && /^https?:\/\//i.test(node.url)) {
+            results.push({
+                title: node.title?.trim() || 'Untitled',
+                url: node.url,
+                category: parentPath.length > 0
+                    ? parentPath.join(FOLDER_PATH_SEPARATOR)
+                    : DEFAULT_IMPORT_GROUP,
+                folderPath: [...parentPath],
+            });
+        }
+
+        if (Array.isArray(node.children)) {
+            const folderName = getFolderName(node.title);
+            const folderPath = folderName ? [...parentPath, folderName] : parentPath;
+            results.push(...flattenBookmarks(node.children, folderPath));
+        }
+    }
+
+    return results;
+};
+
+/**
+ * Fetches all bookmark links from the browser.
+ */
+export const fetchChromeBookmarks = async (): Promise<BookmarkImportItem[]> => {
     if (!isExtensionEnv || !chrome.bookmarks) {
-        console.warn('[ImportService] Chrome Bookmarks API not available, using mock data for dev');
-        // Return high-quality mock data for testing on localhost
-        return [
-            { title: 'Google', url: 'https://google.com' },
-            { title: 'YouTube', url: 'https://youtube.com' },
-            { title: 'GitHub', url: 'https://github.com' },
-            { title: 'Product Hunt', url: 'https://producthunt.com' },
-            { title: 'Twitter', url: 'https://twitter.com' },
-        ];
+        // Returning five mock records here used to make production web users
+        // believe that only five of their real bookmarks had been imported.
+        throw new Error('Chrome bookmark access is only available inside the StartlyTab extension.');
     }
 
     try {
-        return new Promise((resolve) => {
+        return await new Promise<BookmarkImportItem[]>((resolve, reject) => {
             chrome.bookmarks.getTree((tree) => {
+                if (chrome.runtime?.lastError) {
+                    reject(new Error(chrome.runtime.lastError.message));
+                    return;
+                }
                 if (!tree) return resolve([]);
                 resolve(flattenBookmarks(tree));
             });
         });
     } catch (err) {
         console.error('[ImportService] Failed to fetch bookmarks:', err);
-        return [];
+        throw err;
     }
 };
 
 /**
- * Checks if a specific Chrome extension is installed and enabled.
+ * Formats bookmark records into QuickLink objects that can be merged into app state.
  */
-export const isExtensionInstalled = async (extensionId: string): Promise<boolean> => {
-    if (!isExtensionEnv || !chrome.management) return true; // Assume true in dev for UI testing
-    
-    return new Promise((resolve) => {
-        chrome.management.get(extensionId, (info) => {
-            if (chrome.runtime.lastError || !info) {
-                resolve(false);
-            } else {
-                resolve(info.enabled);
-            }
-        });
-    });
-};
-
-const EXECUTION_TIMEOUT = 5000;
-
-/**
- * Executes a script on a specific tab to extract data.
- */
-const extractDataFromTab = async (tabId: number, scriptFn: () => any): Promise<any> => {
-    if (!isExtensionEnv || !chrome.scripting) return null;
-    return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error('Extraction timed out')), EXECUTION_TIMEOUT);
-        
-        chrome.scripting.executeScript({
-            target: { tabId },
-            func: scriptFn,
-        }, (results) => {
-            clearTimeout(timeout);
-            if (chrome.runtime.lastError) {
-                reject(new Error(chrome.runtime.lastError.message));
-            } else if (results && results[0]) {
-                resolve(results[0].result);
-            } else {
-                resolve(null);
-            }
-        });
-    });
-};
-
-/**
- * Implementation for Infinity import logic.
- */
-export const triggerInfinityImport = async (): Promise<{ title: string; url: string }[]> => {
-    if (!isExtensionEnv || !chrome.tabs) {
-        console.warn('[ImportService] Chrome Tabs API not available, using mock data');
-        await new Promise(r => setTimeout(r, 2000)); // Simulate work
-        return [
-            { title: 'OpenAI', url: 'https://openai.com' },
-            { title: 'Notion', url: 'https://notion.so' },
-            { title: 'Figma', url: 'https://figma.com' },
-        ];
-    }
-
-    const url = 'https://www.infinitynewtab.com/';
-    return new Promise((resolve, reject) => {
-        chrome.tabs.create({ url, active: false }, async (tab) => {
-            if (!tab?.id) return reject(new Error('Failed to create tab'));
-
-            const listener = async (tabId: number, info: any) => {
-                if (tabId === tab.id && info.status === 'complete') {
-                    chrome.tabs.onUpdated.removeListener(listener);
-                    
-                    try {
-                        const data = await extractDataFromTab(tab.id, () => {
-                            const items: any[] = [];
-                            const elements = document.querySelectorAll('.site-item, [data-url]');
-                            elements.forEach(el => {
-                                const url = el.getAttribute('data-url') || (el as HTMLAnchorElement).href;
-                                const title = el.getAttribute('title') || el.textContent;
-                                if (url && url.startsWith('http')) {
-                                    items.push({ title: title?.trim() || 'Imported', url });
-                                }
-                            });
-                            return items;
-                        });
-                        chrome.tabs.remove(tab.id);
-                        resolve(data || []);
-                    } catch (err) {
-                        chrome.tabs.remove(tab.id);
-                        reject(err);
-                    }
-                }
-            };
-            chrome.tabs.onUpdated.addListener(listener);
-        });
-    });
-};
-
-/**
- * Implementation for Start.me import logic.
- */
-export const triggerStartMeImport = async (): Promise<{ title: string; url: string }[]> => {
-    if (!isExtensionEnv || !chrome.tabs) {
-        console.warn('[ImportService] Chrome Tabs API not available, using mock data');
-        await new Promise(r => setTimeout(r, 2000));
-        return [
-            { title: 'Reddit', url: 'https://reddit.com' },
-            { title: 'Medium', url: 'https://medium.com' },
-            { title: 'LinkedIn', url: 'https://linkedin.com' },
-        ];
-    }
-
-    const url = 'https://start.me/';
-    return new Promise((resolve, reject) => {
-        chrome.tabs.create({ url, active: false }, async (tab) => {
-            if (!tab?.id) return reject(new Error('Failed to create tab'));
-
-            const listener = async (tabId: number, info: any) => {
-                if (tabId === tab.id && info.status === 'complete') {
-                    chrome.tabs.onUpdated.removeListener(listener);
-                    
-                    try {
-                        const data = await extractDataFromTab(tab.id, () => {
-                            const items: any[] = [];
-                            const links = document.querySelectorAll('a[href^="http"]');
-                            links.forEach(a => {
-                                const href = (a as HTMLAnchorElement).href;
-                                const title = a.textContent?.trim();
-                                if (href && title) {
-                                    items.push({ title, url: href });
-                                }
-                            });
-                            return items;
-                        });
-                        chrome.tabs.remove(tab.id);
-                        resolve(data || []);
-                    } catch (err) {
-                        chrome.tabs.remove(tab.id);
-                        reject(err);
-                    }
-                }
-            };
-            chrome.tabs.onUpdated.addListener(listener);
-        });
-    });
-};
-
-/**
- * Formats basic bookmark data into QuickLink objects.
- */
-export const formatToQuickLinks = (items: { title: string; url: string }[]): QuickLink[] => {
-    return items.map(item => ({
+export const formatToQuickLinks = (items: BookmarkImportItem[]): QuickLink[] => {
+    return items.map((item) => ({
         id: crypto.randomUUID(),
         title: item.title,
         url: item.url,
         icon: null,
-        color: '#6366f1', // Focus color
-        category: 'Imported'
+        color: '#6366f1',
+        category: item.category || DEFAULT_IMPORT_GROUP,
     }));
 };

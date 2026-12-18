@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { calculateSimilarity } from './src/services/perspectiveService.ts';
+import { buildConversationMemory, describePerspective, memoryCooldownReasons, PERSPECTIVE_COOLDOWNS } from './src/services/perspectiveMemoryService.ts';
+import { addToHistory, loadHistory, saveHistory, calculateSimilarity } from './src/services/perspectiveService.ts';
 import {
   getStateAwareFallback,
   runCompanionPipeline,
@@ -142,7 +143,8 @@ assert.ok(restDayInitial.noveltyPlan.allowedTracks.includes('leisure_outing'));
 assert.ok(restDayInitial.noveltyPlan.allowedTracks.includes('social_connection'));
 assert.ok(restDayInitial.noveltyPlan.allowedTracks.includes('curiosity_play'));
 assert.ok(!restDayInitial.noveltyPlan.allowedTracks.includes('work_companion'));
-assert.equal(restDayInitial.stateFingerprint, restDayRefresh.stateFingerprint);
+assert.equal(restDayInitial.environmentFingerprint, restDayRefresh.environmentFingerprint);
+assert.notEqual(restDayInitial.stateFingerprint, restDayRefresh.stateFingerprint);
 
 const changedTimeBlock = stateFor({
   local_date: '2026-09-13',
@@ -344,3 +346,109 @@ assert.equal(distantSemanticDuplicate.valid, false);
 assert.ok(distantSemanticDuplicate.reasons.includes('semantic_core_duplicate'));
 
 console.log('Perspective engine deterministic checks passed.');
+
+
+const chineseLanguageState = stateFor({});
+for (const text of ['Just a moment to rest.', 'ありません。']) {
+  const languageValidation = validatePerspectiveCandidate({
+    text, style: 'generated', content_track: chineseLanguageState.noveltyPlan.targetTrack,
+    semantic_core: 'language_test', action_tag: 'none', object_tag: 'none',
+    track: 'A_PHYSICAL', state_fingerprint: chineseLanguageState.stateFingerprint,
+    prompt_version: 'context-loop-v1.2.0',
+  }, chineseLanguageState);
+  assert.ok(languageValidation.reasons.includes('wrong_output_language'));
+}
+
+// Conversational voice + time-based memory: displayed content cools down, then
+// becomes eligible again instead of being either forgotten after 100 entries
+// or banned forever.
+
+const memoryNow = Date.now();
+const waterHistory = [{ text: '水杯如果在手边，让它也参与一下今天。', timestamp: memoryNow - 60_000, promptId: 'legacy_fallback', semanticCore: 'water_joins_day' }];
+assert.ok(describePerspective(waterHistory[0].text).topics.includes('drink_water'));
+assert.ok(memoryCooldownReasons('手边有水的话，先喝两口，回头再看也行。', 'new_model_tag', waterHistory, memoryNow).includes('topic_cooldown'));
+assert.ok(!memoryCooldownReasons('手边有水的话，先喝两口，回头再看也行。', 'new_model_tag', [{ ...waterHistory[0], timestamp: memoryNow - PERSPECTIVE_COOLDOWNS.topic - 1 }], memoryNow).includes('topic_cooldown'));
+assert.ok(memoryCooldownReasons(waterHistory[0].text, 'different_tag', [{ ...waterHistory[0], timestamp: memoryNow - 20 * 86400000 }], memoryNow).includes('exact_text_cooldown'));
+assert.deepEqual(memoryCooldownReasons(waterHistory[0].text, 'water_joins_day', [{ ...waterHistory[0], timestamp: memoryNow - 31 * 86400000 }], memoryNow), []);
+assert.ok(memoryCooldownReasons('换个完全不同的说法也算同一个意思。', 'water_joins_day', [{ ...waterHistory[0], timestamp: memoryNow - 6 * 86400000 }], memoryNow).includes('semantic_core_cooldown'));
+assert.deepEqual(memoryCooldownReasons('换个完全不同的说法也算同一个意思。', 'water_joins_day', [{ ...waterHistory[0], timestamp: memoryNow - 8 * 86400000 }], memoryNow), []);
+
+const remembered = buildConversationMemory(waterHistory, memoryNow);
+assert.equal(remembered.recently_shown[0].text, waterHistory[0].text);
+assert.equal(remembered.recently_shown[0].topics[0], 'drink_water');
+assert.equal(Date.parse(remembered.topics_on_cooldown[0].available_after), waterHistory[0].timestamp + PERSPECTIVE_COOLDOWNS.topic);
+const memoryPacket = JSON.parse(runCompanionPipeline(context({ recent_history: waterHistory }), 'Chinese (Simplified)', 4).user.split('\n').slice(1).join('\n'));
+assert.equal(memoryPacket.conversation_memory.recently_shown[0].text, waterHistory[0].text);
+assert.ok(memoryPacket.conversation_memory.avoid_recent_attitudes.length > 0);
+
+const voiceState = stateFor({});
+voiceState.noveltyPlan.deliveryPlan.allowAction = true;
+const candidateForVoice = (text: string) => ({ text, style: 'friendly_nudge', track: 'D_THEME' as const, content_track: voiceState.noveltyPlan.targetTrack, semantic_core: 'voice_test', action_tag: 'none', object_tag: 'none', state_fingerprint: voiceState.stateFingerprint, prompt_version: memoryPacket.prompt_version });
+assert.ok(validatePerspectiveCandidate(candidateForVoice(waterHistory[0].text), voiceState).reasons.includes('robotic_personification'));
+assert.ok(validatePerspectiveCandidate(candidateForVoice('手边有水吗？有的话先喝两口再说。'), voiceState).valid);
+assert.ok(validatePerspectiveCandidate(candidateForVoice('你怎么不早点休息，为什么还在这里？'), voiceState).reasons.includes('pressuring_question'));
+
+// New fallback copy must not regress to object personification. Refresh a
+// realistic session and ensure displayed local lines keep changing.
+let fallbackLedger: PerspectiveRouterContext['recent_history'] = [];
+const displayed = new Set<string>();
+for (let index = 0; index < 18; index++) {
+  const nextState = stateFor({ recent_history: fallbackLedger, isManualRefresh: true, consecutiveClicks: index + 1 });
+  const candidate = getStateAwareFallback(nextState, 'Chinese (Simplified)', fallbackLedger);
+  assert.ok(candidate, 'A new local fallback should remain available during a refresh session');
+  assert.ok(!displayed.has(candidate.text), 'Do not silently recycle an already-shown fallback');
+  assert.doesNotMatch(candidate.text, /参与一下今天|房间.{0,8}表情|光阴|未完成先睡/);
+  displayed.add(candidate.text);
+  fallbackLedger = addToHistory(candidate.text, 'fallback_refresh', fallbackLedger, { semanticCore: candidate.semantic_core, contentTrack: candidate.content_track });
+}
+assert.equal(displayed.size, 18);
+
+const store = new Map<string, string>();
+(globalThis as any).localStorage = { getItem: (key: string) => store.get(key) || null, setItem: (key: string, value: string) => store.set(key, value), removeItem: (key: string) => store.delete(key) };
+const longLedger = Array.from({ length: 180 }, (_, index) => ({ text: `历史展示记录第${index}条`, timestamp: memoryNow - index * 1000, promptId: 'history' }));
+const expandedLedger = addToHistory('手边有水的话，先喝两口，等会儿再看。', 'displayed', longLedger);
+assert.equal(expandedLedger.length, 181);
+assert.ok(expandedLedger[0].memoryProfile?.topics.includes('drink_water'));
+saveHistory(expandedLedger);
+saveHistory([{ text: '另一个标签页已经展示过的内容', timestamp: memoryNow + 1, promptId: 'another_tab' }]);
+assert.ok(loadHistory().some(entry => entry.text === expandedLedger[0].text));
+assert.ok(loadHistory().some(entry => entry.promptId === 'another_tab'));
+console.log('Conversational voice, cooldown expiry, legacy memory, 18-refresh uniqueness, and persisted ledger checks passed.');
+
+const unfinishedModelLine = validatePerspectiveCandidate(candidateForVoice('你最近是不是觉得工作太累了？别给自己太大'), voiceState);
+assert.ok(unfinishedModelLine.reasons.includes('incomplete_sentence'));
+assert.ok(unfinishedModelLine.reasons.includes('invented_emotion'));
+
+// Ordinary questions stay available; state guesses require an explicit slot
+// and cannot recur among the last four displayed lines within a day.
+assert.ok(validatePerspectiveCandidate(candidateForVoice('欸，手边有水没？喝两口。'), voiceState).valid);
+assert.ok(validatePerspectiveCandidate(candidateForVoice('再坐会儿呗。'), voiceState).valid);
+const guessState = { ...voiceState, noveltyPlan: { ...voiceState.noveltyPlan, allowStateGuess: true } };
+const plainState = { ...voiceState, noveltyPlan: { ...voiceState.noveltyPlan, allowStateGuess: false } };
+const guess = candidateForVoice('是不是有点走神了？聊点别的。');
+assert.ok(validatePerspectiveCandidate(guess, guessState).valid);
+assert.ok(validatePerspectiveCandidate(guess, plainState).reasons.includes('unplanned_state_guess'));
+const guessedHistory = [{ text: '有点累了？', timestamp: Date.now() - 1000, promptId: 'shown' }];
+assert.ok(validatePerspectiveCandidate(guess, guessState, guessedHistory).reasons.includes('state_guess_cooldown'));
+assert.ok(!validatePerspectiveCandidate(guess, guessState, [{ ...guessedHistory[0], timestamp: Date.now() - 86400001 }]).reasons.includes('state_guess_cooldown'));
+assert.ok(validatePerspectiveCandidate(candidateForVoice('你肯定累了，歇会儿吧。'), guessState).reasons.includes('asserted_private_state'));
+console.log('Short casual voice and occasional state-guess guard checks passed.');
+
+// Talk purpose rotates independently from subject; action suggestions cannot
+// consume neighboring slots even if their objects differ.
+const cadenceHistory = [];
+const cadenceModes = [];
+for (let index = 0; index < 10; index++) {
+  const state = stateFor({ recent_history: cadenceHistory, consecutiveClicks: index + 1 });
+  cadenceModes.push(state.noveltyPlan.deliveryPlan.mode);
+  const item = getStateAwareFallback(state, 'Chinese (Simplified)', cadenceHistory);
+  assert.ok(item);
+  cadenceHistory.unshift({ text: item.text, timestamp: Date.now() - 1, promptId: 'cadence', semanticCore: item.semantic_core, contentTrack: item.content_track });
+}
+assert.deepEqual(cadenceModes.slice(0, 4), ['acknowledge', 'playful', 'perspective', 'casual']);
+assert.equal(cadenceModes.filter(mode => mode === 'acknowledge' || mode === 'perspective').length, 4);
+assert.ok(memoryCooldownReasons('想听什么歌？放一首呗。', 'different_object', [{ text: '要是坐累了，就换个姿势舒服一点。', timestamp: Date.now() - 1, promptId: 'shown' }]).includes('action_suggestion_streak'));
+console.log('Conversation purpose rotation and adjacent advice guard checks passed.');
+
+const noActionState = { ...voiceState, noveltyPlan: { ...voiceState.noveltyPlan, deliveryPlan: { ...voiceState.noveltyPlan.deliveryPlan, allowAction: false } } };
+assert.ok(validatePerspectiveCandidate(candidateForVoice('想听什么歌？放一首呗。'), noActionState).reasons.includes('action_not_planned'));

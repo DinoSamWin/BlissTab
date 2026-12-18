@@ -32,7 +32,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { QuickLink, AppState } from '../types';
 import GatewayEditModal from './GatewayEditModal';
 import {
-    getCachedGatewayIconDataUrl,
+    getGatewayIconCandidates,
     subscribeToGatewayLogoCache,
     upsertLocalLogo,
     warmGatewayIconCache,
@@ -65,13 +65,43 @@ const normalizeGroupCategory = (category?: string | null) => {
     return trimmed;
 };
 
-const getGatewayIconSource = (link: QuickLink): string | null => (
-    getCachedGatewayIconDataUrl(link)
-    || link.customLogoUrl
-    || link.customLogoSignedUrl
-    || link.icon
-    || null
-);
+function GatewayIcon({ link, className = 'w-6 h-6' }: { link: QuickLink; className?: string }) {
+    const candidates = getGatewayIconCandidates(link);
+    const candidateSignature = candidates.join('\n');
+    const [candidateIndex, setCandidateIndex] = useState(0);
+
+    useEffect(() => {
+        setCandidateIndex(0);
+    }, [link.id, candidateSignature]);
+
+    const source = candidates[candidateIndex];
+    if (source) {
+        return (
+            <img
+                key={source}
+                src={source}
+                alt=""
+                loading="eager"
+                decoding="sync"
+                fetchPriority="high"
+                draggable={false}
+                className={`${className} object-contain`}
+                onError={() => setCandidateIndex(index => index + 1)}
+            />
+        );
+    }
+
+    const label = (link.customTitle || link.title || '').trim();
+    const initial = Array.from(label)[0]?.toUpperCase() || '•';
+    return (
+        <span
+            aria-hidden="true"
+            className="flex h-6 min-w-6 items-center justify-center rounded-md bg-slate-100 px-1 text-[11px] font-bold text-slate-500 dark:bg-white/10 dark:text-slate-300"
+        >
+            {initial}
+        </span>
+    );
+}
 
 const getOrderedCategories = (items: QuickLink[]) => {
     const orderedCategories = [DEFAULT_GROUP];
@@ -129,14 +159,14 @@ const reorderLinksByGroupOrder = (items: QuickLink[], requestedOrder: string[]) 
     return finalOrder.flatMap((category) => groups.get(category) || []);
 };
 
-const getNextUntitledGroupName = (items: QuickLink[]) => {
+const getNextUntitledGroupName = (items: QuickLink[], baseName: string) => {
     const existingCategories = new Set(getOrderedCategories(items));
     let nextIndex = existingCategories.size;
-    let nextName = `New Group ${nextIndex}`;
+    let nextName = `${baseName} ${nextIndex}`;
 
     while (existingCategories.has(nextName)) {
         nextIndex += 1;
-        nextName = `New Group ${nextIndex}`;
+        nextName = `${baseName} ${nextIndex}`;
     }
 
     return nextName;
@@ -190,7 +220,7 @@ interface SortableGroupOrderRowProps {
     count: number;
 }
 
-function SortableGroupOrderRow({ category, count }: SortableGroupOrderRowProps) {
+const SortableGroupOrderRow: React.FC<SortableGroupOrderRowProps> = ({ category, count }) => {
     const {
         attributes,
         listeners,
@@ -230,7 +260,7 @@ function SortableGroupOrderRow({ category, count }: SortableGroupOrderRowProps) 
             </div>
         </div>
     );
-}
+};
 
 interface GroupSorterPanelProps {
     isOpen: boolean;
@@ -385,43 +415,7 @@ function SortableLinkCard({ link, isEditMode, onDelete, onEdit, index }: Sortabl
         >
             {/* Icon Box */}
             <div className="w-10 h-10 rounded-lg bg-gray-50 dark:bg-white/5 flex items-center justify-center border border-black/5 dark:border-white/5 shrink-0 pointer-events-none">
-                {(() => {
-                    // Resolve logo source
-                    const logoSrc = getGatewayIconSource(link);
-
-                    if (logoSrc) {
-                        return (
-                            <img
-                                src={logoSrc}
-                                alt=""
-                                className="w-6 h-6 object-contain"
-                                onError={(e) => {
-                                    // Fallback to Google Favicon if main icon fails
-                                    try {
-                                        const url = new URL(link.url);
-                                        const googleFavicon = `https://www.google.com/s2/favicons?domain=${url.hostname}&sz=128`;
-                                        if (e.currentTarget.src !== googleFavicon) {
-                                            e.currentTarget.src = googleFavicon;
-                                            return;
-                                        }
-                                    } catch { } // Ignore invalid URLs
-
-                                    e.currentTarget.style.display = 'none';
-                                    const fallback = e.currentTarget.nextElementSibling as HTMLElement;
-                                    if (fallback) fallback.style.display = 'block';
-                                }}
-                            />
-                        );
-                    }
-                    return null;
-                })()}
-                <div
-                    className="w-4 h-4 rounded-full"
-                    style={{
-                        backgroundColor: link.color,
-                        display: getGatewayIconSource(link) ? 'none' : 'block'
-                    }}
-                />
+                <GatewayIcon link={link} />
             </div>
 
             {/* Text */}
@@ -448,6 +442,7 @@ function SortableLinkCard({ link, isEditMode, onDelete, onEdit, index }: Sortabl
 
 // --- New Group Drop Zone ---
 function NewGroupDropZone({ activeId }: { activeId: UniqueIdentifier | null }) {
+    const { t } = useTranslation();
     const { setNodeRef, isOver } = useDroppable({
         id: 'new-group-zone',
         data: { type: 'new-group' }
@@ -466,7 +461,7 @@ function NewGroupDropZone({ activeId }: { activeId: UniqueIdentifier | null }) {
         >
             <p className="text-gray-500 dark:text-gray-400 font-medium flex items-center gap-2">
                 <Plus className="w-5 h-5" />
-                Drop here to create a new group
+                {t('gateways.drop_new_group')}
             </p>
         </div>
     );
@@ -496,6 +491,7 @@ interface GatewayCreateModalProps {
 }
 
 function GatewayCreateModal({ isOpen, onClose, onSave, initialCategory, categories }: GatewayCreateModalProps) {
+    const { t } = useTranslation();
     const [url, setUrl] = useState('');
     const [title, setTitle] = useState('');
     const [logoFile, setLogoFile] = useState<File | null>(null);
@@ -528,9 +524,9 @@ function GatewayCreateModal({ isOpen, onClose, onSave, initialCategory, categori
                 <div className="p-8">
                     <div className="flex items-start justify-between gap-6 mb-6">
                         <div>
-                            <h3 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Add New Gateway</h3>
+                            <h3 className="text-2xl font-bold text-gray-900 dark:text-gray-100">{t('gateways.add_gateway')}</h3>
                             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                Configure your new shortcut or tool.
+                                {t('gateways.create_desc')}
                             </p>
                         </div>
                         <button
@@ -544,7 +540,7 @@ function GatewayCreateModal({ isOpen, onClose, onSave, initialCategory, categori
                     <div className="space-y-6">
                         {/* URL Input */}
                         <div>
-                            <label className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest pl-1">URL</label>
+                            <label className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest pl-1">{t('gateways.url')}</label>
                             <input
                                 autoFocus
                                 type="text"
@@ -560,7 +556,7 @@ function GatewayCreateModal({ isOpen, onClose, onSave, initialCategory, categori
 
                         {/* Category Select */}
                         <div>
-                            <label className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest pl-1">Group</label>
+                            <label className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest pl-1">{t('gateways.group')}</label>
                             <div className="mt-2 space-y-3">
                                 {!isNewGroup ? (
                                     <div className="flex gap-2">
@@ -570,21 +566,21 @@ function GatewayCreateModal({ isOpen, onClose, onSave, initialCategory, categori
                                             className="w-full bg-gray-50 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-gray-800 dark:text-gray-100 appearance-none"
                                         >
                                             {categories.map(cat => (
-                                                <option key={cat} value={cat}>{cat}</option>
+                                                <option key={cat} value={cat}>{isDefaultGroupString(cat) ? t('gateways.quick_access') : cat}</option>
                                             ))}
                                         </select>
                                         <button
                                             onClick={() => setIsNewGroup(true)}
                                             className="whitespace-nowrap px-4 bg-gray-100 dark:bg-white/5 rounded-xl text-xs font-bold hover:bg-gray-200 dark:hover:bg-white/10"
                                         >
-                                            + New
+                                            {t('gateways.new_group')}
                                         </button>
                                     </div>
                                 ) : (
                                     <div className="flex gap-2">
                                         <input
                                             type="text"
-                                            placeholder="Enter new group name..."
+                                            placeholder={t('gateways.group_placeholder')}
                                             value={newGroupName}
                                             onChange={(e) => setNewGroupName(e.target.value)}
                                             className="w-full bg-gray-50 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-gray-800 dark:text-gray-100"
@@ -602,10 +598,10 @@ function GatewayCreateModal({ isOpen, onClose, onSave, initialCategory, categori
 
                         {/* Title Input */}
                         <div>
-                            <label className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest pl-1">Title (Optional)</label>
+                            <label className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest pl-1">{t('gateways.title_optional')}</label>
                             <input
                                 type="text"
-                                placeholder="Check News..."
+                                placeholder={t('gateways.title_placeholder')}
                                 value={title}
                                 onChange={(e) => setTitle(e.target.value)}
                                 className="mt-2 w-full bg-gray-50 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-gray-800 dark:text-gray-100 placeholder-gray-400"
@@ -617,7 +613,7 @@ function GatewayCreateModal({ isOpen, onClose, onSave, initialCategory, categori
 
                         {/* Logo Upload */}
                         <div>
-                            <label className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest pl-1">Custom Logo (Optional)</label>
+                            <label className="text-[10px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest pl-1">{t('gateways.logo_optional')}</label>
                             <div className="mt-2 flex items-center gap-3">
                                 <input
                                     type="file"
@@ -637,14 +633,14 @@ function GatewayCreateModal({ isOpen, onClose, onSave, initialCategory, categori
                             onClick={onClose}
                             className="px-6 py-3 rounded-full text-xs font-bold uppercase tracking-widest bg-gray-100 dark:bg-white/5 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-white/10 transition-colors"
                         >
-                            Cancel
+                            {t('gateways.cancel')}
                         </button>
                         <button
                             disabled={!url}
                             onClick={handleSave}
                             className={`px-6 py-3 rounded-full text-xs font-bold uppercase tracking-widest transition-all ${!url ? 'opacity-50 cursor-not-allowed bg-gray-300 text-gray-500' : 'bg-black dark:bg-white text-white dark:text-black hover:scale-105'}`}
                         >
-                            Add Gateway
+                            {t('gateways.add_gateway')}
                         </button>
                     </div>
                 </div>
@@ -1012,7 +1008,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
             const activeLink = links.find(l => l.id === active.id);
             if (!activeLink) return;
 
-            const newGroupName = getNextUntitledGroupName(links);
+            const newGroupName = getNextUntitledGroupName(links, t('gateways.new_group'));
             const newLinks = reconcileCategoryGhost(links.map(l =>
                 l.id === activeLink.id ? { ...l, category: newGroupName } : l
             ), activeLink.category);
@@ -1120,7 +1116,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
 
     // Create New Group Logic (for Shortcuts action)
     const handleCreateNewGroup = () => {
-        const newGroupName = getNextUntitledGroupName(links);
+        const newGroupName = getNextUntitledGroupName(links, t('gateways.new_group'));
         // Create a "Ghost" link to hold the group. 
         // We use a special scheme or ID convention to hide it in the UI.
         const newLinks = [...links, createGhostLink(newGroupName)];
@@ -1254,40 +1250,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
                                     className="flex items-center gap-3 px-3 py-3 rounded-xl border border-black/5 dark:border-white/5 bg-gray-50/50 dark:bg-white/5 h-[64px] w-full cursor-pointer hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
                                 >
                                     <div className="w-10 h-10 rounded-xl bg-white dark:bg-gray-800 flex items-center justify-center border border-black/5 dark:border-white/5 flex-shrink-0">
-                                        {(() => {
-                                            const logoSrc = getGatewayIconSource(link);
-                                            return logoSrc ? (
-                                                <img
-                                                    src={logoSrc}
-                                                    className="w-6 h-6 object-contain"
-                                                    onError={(e) => {
-                                                        // Fallback to Google Favicon if main icon fails
-                                                        try {
-                                                            const url = new URL(link.url);
-                                                            const googleFavicon = `https://www.google.com/s2/favicons?domain=${url.hostname}&sz=128`;
-                                                            if (e.currentTarget.src !== googleFavicon) {
-                                                                e.currentTarget.src = googleFavicon;
-                                                                return;
-                                                            }
-                                                        } catch { } // Ignore invalid URLs
-
-                                                        // Hide image
-                                                        e.currentTarget.style.display = 'none';
-                                                        // Show fallback div (sibling)
-                                                        // Note: In this compact view structure, the fallback div is rendered conditionally in React, 
-                                                        // but we are in a ternary returning img OR div. 
-                                                        // If img fails, we can't easily switch to the div with just CSS/JS display toggling 
-                                                        // because the div isn't in the DOM.
-                                                        // 
-                                                        // FIX: We should render BOTH and hide one. 
-                                                        // OR: Just accept the broken image handling?
-                                                        // Better approach for Compact View: Render fallback behind? 
-                                                        // For now, simpler to just hide it, but we won't get the colored dot fallback in this specific concise render.
-                                                        // Let's at least try the Google fallback.
-                                                    }}
-                                                />
-                                            ) : <div className="w-3.5 h-3.5 rounded-full" style={{ backgroundColor: link.color }} />;
-                                        })()}
+                                        <GatewayIcon link={link} />
                                     </div>
                                     <span className="text-sm font-semibold text-gray-800 dark:text-gray-200 truncate">{link.customTitle || link.title}</span>
                                 </div>
@@ -1307,7 +1270,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
                                 }}
                             >
                                 <div className="bg-gray-900/90 dark:bg-white/90 backdrop-blur text-white dark:text-gray-900 text-[10px] font-bold px-4 py-2 rounded-full shadow-xl flex items-center gap-2 whitespace-nowrap border border-white/10 dark:border-black/5 hover:scale-105 transition-transform">
-                                    <span>Expand</span>
+                                    <span>{t('gateways.expand')}</span>
                                 </div>
                             </div>
                         )}
@@ -1339,7 +1302,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
                                 className="bg-white/50 dark:bg-white/5 text-blue-600 dark:text-blue-400 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-widest hover:bg-white dark:hover:bg-white/10 hover:shadow-lg transition-all flex items-center gap-2 border border-blue-200/50 dark:border-blue-500/20"
                             >
                                 <Plus className="w-4 h-4" />
-                                <span>New Group</span>
+                                <span>{t('gateways.new_group')}</span>
                             </button>
                             
                             {!showImport && (
@@ -1348,7 +1311,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
                                     className="bg-white/50 dark:bg-white/5 text-indigo-600 dark:text-indigo-400 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-widest border border-indigo-200/50 dark:border-indigo-500/20 hover:bg-white dark:hover:bg-white/10 hover:shadow-lg transition-all flex items-center gap-2"
                                 >
                                     <Download className="w-4 h-4" />
-                                    <span>Import</span>
+                                    <span>{t('gateways.import')}</span>
                                 </button>
                             )}
                             <button
@@ -1373,7 +1336,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
                             >
                                 {isLimitReached && <LimitReachedTooltip />}
                                 {isLimitReached ? <Lock className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                                <span>Add Gateway</span>
+                                <span>{t('gateways.add_gateway')}</span>
                             </button>
 
                             <div className="w-px h-8 bg-black/5 dark:bg-white/5 mx-2"></div>
@@ -1431,7 +1394,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
                                 `}
                             >
                                 {isEditMode ? <Check className="w-4 h-4" /> : <Edit2 className="w-4 h-4" />}
-                                <span className="font-bold text-[10px] tracking-widest">{isEditMode ? 'DONE' : 'EDIT'}</span>
+                                <span className="font-bold text-[10px] tracking-widest">{t(isEditMode ? 'gateways.done' : 'gateways.edit')}</span>
                             </button>
 
                             <button
@@ -1491,14 +1454,14 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
                                                                                 <button
                                                                                     onClick={() => setEditingCategory(category)}
                                                                                     className="p-2 hover:bg-black/5 dark:hover:bg-white/10 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
-                                                                                    title="Rename Group"
+                                                                                    title={t('gateways.rename_group')}
                                                                                 >
                                                                                     <Edit2 className="w-4 h-4" />
                                                                                 </button>
                                                                                 <button
                                                                                     onClick={() => setDeletingGroup(category)}
                                                                                     className="p-2 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-gray-400 hover:text-red-500 transition-colors"
-                                                                                    title="Delete Group"
+                                                                                    title={t('gateways.delete_group')}
                                                                                 >
                                                                                     <Trash2 className="w-4 h-4" />
                                                                                 </button>
@@ -1579,26 +1542,7 @@ export default function IntegrationGateways({ links: propLinks, userId, onUpdate
                                 <div className="opacity-90 scale-105 cursor-grabbing">
                                     <div className="flex items-center gap-4 p-3 pr-5 bg-white dark:bg-[#222] rounded-xl shadow-2xl border border-blue-500/30 h-16 w-[200px]">
                                         <div className="w-10 h-10 rounded-lg bg-gray-50 dark:bg-white/5 flex items-center justify-center border border-black/5 dark:border-white/5 shrink-0">
-                                            {(() => {
-                                                const logoSrc = getGatewayIconSource(activeLink);
-                                                return logoSrc && <img
-                                                    src={logoSrc}
-                                                    className="w-6 h-6 object-contain"
-                                                    onError={(e) => {
-                                                        try {
-                                                            const url = new URL(activeLink.url);
-                                                            const googleFavicon = `https://www.google.com/s2/favicons?domain=${url.hostname}&sz=128`;
-                                                            if (e.currentTarget.src !== googleFavicon) {
-                                                                e.currentTarget.src = googleFavicon;
-                                                            } else {
-                                                                e.currentTarget.style.display = 'none';
-                                                            }
-                                                        } catch {
-                                                            e.currentTarget.style.display = 'none';
-                                                        }
-                                                    }}
-                                                />;
-                                            })()}
+                                            <GatewayIcon link={activeLink} />
                                         </div>
                                         <span className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">{activeLink.title}</span>
                                     </div>

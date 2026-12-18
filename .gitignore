@@ -39,3 +39,10 @@ public/focustab.crx
 *.crx
 dist_extension/
 dist/
+
+# Local signing material and Supabase CLI state
+*.pem
+supabase/.temp/
+
+# Local operational reports are not application source.
+growth/

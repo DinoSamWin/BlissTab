@@ -1,6 +1,8 @@
 import { PerspectiveHistory, TrackType } from '../types';
+import { describePerspective, normalizePerspectiveText } from './perspectiveMemoryService';
 
-const HISTORY_RETENTION_DAYS = 14;
+const HISTORY_RETENTION_DAYS = 90;
+const MAX_HISTORY_ENTRIES = 5000;
 const MAX_RETRIES = 3;
 const SIMILARITY_THRESHOLD = 0.58; // 0-1, tuned for short CJK copy
 
@@ -109,7 +111,7 @@ export function filterRecentHistory(
     days: number = HISTORY_RETENTION_DAYS
 ): PerspectiveHistory[] {
     const cutoffTime = Date.now() - days * 24 * 60 * 60 * 1000;
-    return history.filter(entry => entry.timestamp >= cutoffTime);
+    return history.filter(entry => typeof entry?.text === 'string' && Number.isFinite(entry.timestamp) && entry.timestamp >= cutoffTime && entry.timestamp <= Date.now()).sort((a, b) => b.timestamp - a.timestamp);
 }
 
 /**
@@ -133,6 +135,7 @@ export function addToHistory(
         openerTag?: string;
         sentenceShape?: string;
         stateFingerprint?: string;
+        environmentFingerprint?: string;
         promptVersion?: string;
         timeBlock?: string;
     }
@@ -151,10 +154,11 @@ export function addToHistory(
             text,
             timestamp: Date.now(),
             promptId,
-            ...finalMetadata
+            ...finalMetadata,
+            memoryProfile: describePerspective(text)
         },
         ...filtered
-    ].slice(0, 100); // Keep max 100 entries
+    ].slice(0, MAX_HISTORY_ENTRIES); // Preserve long-term cooldowns instead of forgetting after 100 displays.
 }
 
 /**
@@ -177,7 +181,17 @@ export function loadHistory(): PerspectiveHistory[] {
  */
 export function saveHistory(history: PerspectiveHistory[]): void {
     try {
-        localStorage.setItem('focus_tab_perspective_history', JSON.stringify(history));
+        // Merge with the latest persisted ledger so a stale open tab does not
+        // erase another tab's already-shown content.
+        const combined = filterRecentHistory([...history, ...loadHistory()]);
+        const seen = new Set<string>();
+        const merged = combined.filter(entry => {
+            const key = `${entry.timestamp}|${normalizePerspectiveText(entry.text)}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        }).slice(0, MAX_HISTORY_ENTRIES).map(entry => ({ ...entry, memoryProfile: describePerspective(entry.text) }));
+        localStorage.setItem('focus_tab_perspective_history', JSON.stringify(merged));
     } catch (e) {
         console.error('Failed to save perspective history', e);
     }

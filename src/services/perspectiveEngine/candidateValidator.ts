@@ -1,4 +1,5 @@
 import { PerspectiveHistory, PerspectivePoolItem } from '../../types';
+import { isActionSuggestion, isTentativeStateGuess, describePerspective, historyProfile, memoryCooldownReasons, PERSPECTIVE_COOLDOWNS } from '../perspectiveMemoryService';
 import { isTooSimilar } from '../perspectiveService';
 import { STARTLY_PROMPT_VERSION } from './generator';
 import { PipelineState } from './types';
@@ -87,10 +88,13 @@ function factBoundaryViolations(text: string, state: PipelineState): string[] {
   if (input.confirmedWorkStatus !== 'overtime' && /(overtime|working late)/iu.test(text)) {
     reasons.push('invented_overtime');
   }
-  if (!input.clickedEmotion && /(你|看起来|感觉).{0,4}(焦虑|抑郁|难过|生气|烦躁|崩溃|疲惫|累了)/u.test(text)) {
+  const permittedGuess = state.noveltyPlan.allowStateGuess && isTentativeStateGuess(text) && /[？?]/u.test(text) && !/一定|肯定|总是|看起来|看得出|抑郁|崩溃|焦虑|burned out|must be/iu.test(text);
+  if (isTentativeStateGuess(text) && !input.clickedEmotion && !permittedGuess) reasons.push('unplanned_state_guess');
+  if (!input.clickedEmotion && !permittedGuess && (/(你|看起来|感觉).{0,4}(焦虑|抑郁|难过|生气|烦躁|崩溃|疲惫|累了)/u.test(text)
+    || /你.{0,12}(是不是|一定|肯定|总是).{0,12}(工作|忙|累|疲惫|焦虑|压力|难过)/u.test(text))) {
     reasons.push('invented_emotion');
   }
-  if (!input.clickedEmotion && /(you|you seem|you look).{0,16}(anxious|tired|exhausted|sad|angry|burned out)/iu.test(text)) {
+  if (!input.clickedEmotion && !permittedGuess && /(you|you seem|you look).{0,16}(anxious|tired|exhausted|sad|angry|burned out)/iu.test(text)) {
     reasons.push('invented_emotion');
   }
   if (!input.clickedEmotion && /(刚午睡|睡醒了|你饿了)/u.test(text)) {
@@ -145,8 +149,13 @@ export function validatePerspectiveCandidate(
   let score = 100;
 
   if (!text) reasons.push('empty_text');
+  if (!state.noveltyPlan.deliveryPlan.allowAction && isActionSuggestion(text)) reasons.push('action_not_planned');
+  if (/你(?:一定|肯定|总是)|看得出你|you must be/iu.test(text)) reasons.push('asserted_private_state');
   if (/\r|\n/u.test(text)) reasons.push('multiple_lines');
-  if (/[!?！？]/u.test(text)) reasons.push('forbidden_punctuation');
+  if (/[!！]/u.test(text) || (text.match(/[?？]/gu) || []).length > 1) reasons.push('forbidden_punctuation');
+  if (/(太大|你可以先|你也可以|给自己|或者说|比如说|所以说|但是|因为|比如|例如|以及)[，。！？?\s]*$/u.test(text)) reasons.push('incomplete_sentence');
+  if (/怎么还|你怎么不|你为什么不/u.test(text)) reasons.push('pressuring_question');
+  if (/让.{0,12}(参与|加入).{0,6}(今天|此刻|周末)|水杯.{0,12}参与|房间.{0,8}(表情|布景)|时间.{0,8}(署名|香气)|未完成.{0,8}(睡|句号)|光阴.{0,6}交给|认真组成这一刻/u.test(text)) reasons.push('robotic_personification');
   if (/\b\d{1,2}:\d{2}\b|\b(?:[1-9]|1[0-2])\s?(?:a\.?m\.?|p\.?m\.?)\b|\d{1,2}点(?:\d{1,2}分)?/iu.test(text)) {
     reasons.push('exact_clock_time');
   }
@@ -154,13 +163,15 @@ export function validatePerspectiveCandidate(
 
   const length = visibleLength(text);
   const isChinese = /[\u3400-\u9fff\uf900-\ufaff]/u.test(text);
+  if (/Chinese|中文|^zh(?:-|$)/i.test(state.input.userLanguage)
+    && (!isChinese || /[ぁ-ヿ]/u.test(text))) reasons.push('wrong_output_language');
   if (length > state.constraints.maxLengthChars) reasons.push('too_long');
-  if (isChinese && length < 10) reasons.push('too_short');
-  if (isChinese && (length < 12 || length > 28)) score -= 8;
+  if (isChinese && length < 4) reasons.push('too_short');
+  if (isChinese && (length < 4 || length > 28)) score -= 8;
 
   reasons.push(...factBoundaryViolations(text, state));
 
-  if (item.state_fingerprint && item.state_fingerprint !== state.stateFingerprint) {
+  if (item.environment_fingerprint ? item.environment_fingerprint !== state.environmentFingerprint : item.state_fingerprint && item.state_fingerprint !== state.stateFingerprint) {
     reasons.push('state_fingerprint_mismatch');
   }
   if (item.prompt_version && item.prompt_version !== STARTLY_PROMPT_VERSION) {
@@ -183,18 +194,25 @@ export function validatePerspectiveCandidate(
   // line can repeatedly outrank the intended life/curiosity/social direction.
   if (contentTrack === state.noveltyPlan.targetTrack) score += 40;
 
-  if (isTooSimilar(text, history, 0.58)) reasons.push('surface_text_duplicate');
-  // The supplied history is already trimmed to the 14-day retention window.
-  // Check all of it so a busy refresh day cannot push an older, same-meaning
-  // line past an arbitrary item-count cutoff.
-  if (hasRecentTag(history, 'semanticCore', item.semantic_core, history.length)) {
+  const similarityHistory = history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.similarText);
+  reasons.push(...memoryCooldownReasons(text, item.semantic_core, history));
+  const voice = describePerspective(text);
+  const recentVoices = history.slice(0, 3).filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.tone).map(historyProfile);
+  if (recentVoices.slice(0, 2).every(previous => previous.attitude === voice.attitude) && recentVoices.length >= 2) score -= 18;
+  if (recentVoices.some(previous => previous.expression === voice.expression)) score -= 12;
+  if (recentVoices.some(previous => previous.opener === voice.opener)) score -= 16;
+
+  if (isTooSimilar(text, similarityHistory, 0.58)) reasons.push('surface_text_duplicate');
+  // Compare the entire time-bounded meaning window, not just the last few
+  // entries. High refresh counts must not make yesterday's meaning disappear.
+  if (hasRecentTag(history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.semanticCore), 'semanticCore', item.semantic_core, history.length)) {
     reasons.push('semantic_core_duplicate');
   }
-  if (hasRecentTag(history, 'metaphorTag', item.metaphor_tag, 10)) reasons.push('metaphor_duplicate');
-  if (hasRecentTag(history, 'openerTag', item.opener_tag, 5)) reasons.push('opener_duplicate');
-  if (hasRecentTag(history, 'sentenceShape', item.sentence_shape, 4)) score -= 8;
-  if (hasRecentTag(history, 'actionTag', item.action_tag, 6)) score -= 6;
-  if (hasRecentTag(history, 'objectTag', item.object_tag, 4)) score -= 4;
+  if (hasRecentTag(history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.object), 'metaphorTag', item.metaphor_tag, 10)) reasons.push('metaphor_duplicate');
+  if (hasRecentTag(history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.object), 'openerTag', item.opener_tag, 5)) reasons.push('opener_duplicate');
+  if (hasRecentTag(history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.object), 'sentenceShape', item.sentence_shape, 4)) score -= 8;
+  if (hasRecentTag(history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.object), 'actionTag', item.action_tag, 6)) score -= 6;
+  if (hasRecentTag(history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.object), 'objectTag', item.object_tag, 4)) score -= 4;
 
   return {
     valid: reasons.length === 0,

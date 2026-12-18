@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+import { LOCAL_AI_CACHE_VERSION } from '../services/localGemmaConfig';
 import { requestAiCompletion } from '../services/aiApiService';
 
 export interface DeepCareContent {
@@ -15,7 +16,7 @@ interface EmotionProportion {
     color: string;
 }
 
-const DEEP_CARE_CACHE_KEY = 'startlytab_deep_care_daily_v1';
+const DEEP_CARE_CACHE_KEY = `startlytab_deep_care_daily_${LOCAL_AI_CACHE_VERSION}`;
 
 interface DeepCareCacheEntry {
     localDate: string;
@@ -99,7 +100,7 @@ Context:
 Avoid markdown code blocks, just return raw JSON.`;
 
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 15000); // 15s timeout
+        const timeoutId = setTimeout(() => controller.abort(), 120000); // Allow on-device inference without changing the report UI.
 
         try {
             const response = await requestAiCompletion({

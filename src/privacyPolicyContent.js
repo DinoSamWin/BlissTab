@@ -2,7 +2,7 @@ export const privacyPolicyBadge = "Chrome Web Store Compliance 2026";
 export const privacyPolicyTitle = "Privacy Policy";
 export const privacyPolicyIntro =
   "This page explains how StartlyTab collects, uses, stores, and shares data when you use the extension, website, and related account features.";
-export const privacyPolicyLastUpdated = "May 13, 2026";
+export const privacyPolicyLastUpdated = "December 18, 2026";
 export const privacyLimitedUseStatement =
   "The use of information received from Google APIs will adhere to the Chrome Web Store User Data Policy, including the Limited Use requirements.";
 
@@ -27,8 +27,6 @@ export const privacyCollectionCards = [
     title: "User-Triggered Browser Data & Imports",
     items: [
       "Bookmarks, only when you use bookmark import",
-      "Links extracted from supported third-party start pages, only when you trigger an import",
-      "Installed extension state, checked only to verify supported import sources",
       "Current tab URL, title, and favicon, only when you add the active page",
       "Website title, icon, or favicon requests for shortcuts you save",
     ],
@@ -45,7 +43,7 @@ export const privacyCollectionCards = [
     title: "Search Queries",
     items: [
       "Search terms entered into the StartlyTab search bar",
-      "Queries are sent to your selected search engine or Chrome's default search flow when you search",
+      "Queries are sent to Chrome's default search flow when you keep the default browser mode, or to the provider you choose after you switch search engines",
     ],
   },
   {
@@ -81,15 +79,15 @@ export const privacyHandlingItems = [
   },
   {
     label: "Shortcut management & imports",
-    text: "Save, sync, import, edit, export, and display your saved links and custom logos. Bookmarks or supported start pages are read only when you trigger an import.",
+    text: "Save, sync, import, edit, export, and display your saved links and custom logos. Bookmarks are read only when you explicitly trigger bookmark import.",
   },
   {
     label: "Search routing",
-    text: "Send search queries to your selected search engine or Chrome's default search flow. StartlyTab does not intentionally store a separate searchable history of those queries.",
+    text: "By default, StartlyTab uses Chrome's default search flow in the extension. If you switch to another search provider, your queries are sent to that provider instead. StartlyTab does not intentionally store a separate searchable history of those queries.",
   },
   {
     label: "AI generation and chat",
-    text: "Send prompts, selected settings, recent history, optional context summaries, and any freeform text you submit to the configured AI provider in order to generate responses.",
+    text: "Model files download automatically when the workspace initializes and are cached by your browser. While Gemma is downloading or unavailable, prompts and conversation text are processed through our server-side AI API. Once Gemma is ready, new requests run on your device; a local inference failure may use the API again. Saved or synced output still follows your account sync settings.",
   },
   {
     label: "Billing and entitlements",
@@ -120,7 +118,7 @@ export const privacyStorageItems = [
   },
   {
     label: "Retention examples",
-    text: "Local perspective history is trimmed to recent entries, emotion logs are kept for up to 30 days, and metadata caches expire automatically over time.",
+    text: "Local perspective history is retained for up to 90 days with a 5,000-entry limit to avoid repetition. A separate local diagnostic log keeps up to 200 generated candidates and rejection reasons for 7 days. Emotion logs are kept for up to 30 days, and metadata caches expire automatically over time.",
   },
   {
     label: "Security",
@@ -130,6 +128,10 @@ export const privacyStorageItems = [
 
 export const privacyProviderRows = [
   {
+    party: "Cloud AI providers (DeepSeek, SiliconFlow or Zhipu, according to server configuration)",
+    reason: "Process generation prompts and conversation text while local Gemma is downloading or unavailable. API keys stay on our server. Provider processing and retention are governed by the provider's policies.",
+  },
+  {
     party: "Google / Firebase / Chrome services",
     reason:
       "Google sign-in, Firebase authentication, Chrome Search API when you use browser/default search mode, and Google favicon lookups for saved shortcuts.",
@@ -137,7 +139,7 @@ export const privacyProviderRows = [
   {
     party: "Search engines you choose",
     reason:
-      "Search terms are sent to the engine you select in StartlyTab when you run a search.",
+      "When you switch away from browser-default mode, search terms are sent to the engine you select when you run a search.",
   },
   {
     party: "Supabase",
@@ -145,9 +147,9 @@ export const privacyProviderRows = [
       "Cloud sync, database records, backend functions, and storage for user-uploaded gateway logos.",
   },
   {
-    party: "AI providers (such as DeepSeek, SiliconFlow, or ZhipuAI, depending on configuration)",
+    party: "Model file hosting (Hugging Face and its delivery infrastructure)",
     reason:
-      "Process prompts, optional context summaries, recent history, and any freeform text you submit to AI features in order to generate responses.",
+      "Deliver Gemma model files during the initial download or after browser cache eviction. The file host receives ordinary download connection information, such as your IP address; it does not receive your AI prompts or chat text.",
   },
   {
     party: "Creem",
@@ -160,9 +162,9 @@ export const privacyProviderRows = [
       "Transactional emails such as verification, password reset, and payment-support notifications.",
   },
   {
-    party: "Websites you save or supported import sources",
+    party: "Websites you save",
     reason:
-      "When you add or import shortcuts, StartlyTab may request those pages or parse supported start pages to extract URLs, titles, or icons.",
+      "When you add or update shortcuts, StartlyTab may request those pages to retrieve titles, icons, or favicon-related metadata.",
   },
 ];
 
@@ -173,7 +175,7 @@ export const privacyChoiceItems = [
   },
   {
     label: "Imports are user-triggered",
-    text: "Bookmark import, supported start-page import, active-tab capture, and similar browser-data access only happen when you explicitly use those features.",
+    text: "Bookmark import, active-tab capture, and similar browser-data access only happen when you explicitly use those features.",
   },
   {
     label: "AI features are optional",

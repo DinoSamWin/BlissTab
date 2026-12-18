@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Local Gemma verification</title></head><body>
+<pre id="status">Starting local Gemma…</pre>
+<pre id="result"></pre>
+<script type="module">
+import { warmLocalGemma, getLocalAiStatus } from '/src/services/localGemmaService.ts';
+import { generateSnippet } from '/src/services/geminiService.ts';
+import { runCompanionPipeline, validatePerspectiveCandidate } from '/src/services/perspectiveEngine/index.ts';
+import { requestAiCompletion } from '/src/services/aiApiService.ts';
+const status = document.querySelector('#status');
+const result = document.querySelector('#result');
+const timer = setInterval(() => { status.textContent = JSON.stringify(getLocalAiStatus(), null, 2); }, 1000);
+try {
+  await warmLocalGemma();
+  const grammarCheck = await requestAiCompletion({ messages: [{ role: 'user', content: 'Return only a JSON object with ok equal to true.' }], response_format: { type: 'json_object' }, max_tokens: 64 });
+  const grammarResult = await grammarCheck.json();
+  result.textContent = 'Grammar check: ' + JSON.stringify(grammarResult) + '\n';
+  const response = await requestAiCompletion({ messages: [{ role: 'system', content: '用自然的简体中文回答，不解释。' }, { role: 'user', content: '写一句不超过25字、陪伴加班者的温柔短句。' }], max_tokens: 96, stream: true });
+  const output = await response.text();
+  const text = output.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)).choices?.[0]?.delta?.content || '').join('');
+  result.textContent += 'Provider: ' + response.headers.get('X-Startly-AI-Provider') + '\nChinese smoke test: ' + text;
+  status.textContent = 'Testing the existing perspective generation prompt…';
+  const ctx = { local_time: '21:10', local_date: '2026-11-02', timezone: 'Asia/Shanghai', weekday: 1, is_weekend: false, day_kind: 'workday', session_count_today: 1, minutes_since_last: 30, late_night_streak: 0, recent_history: [], language: 'Chinese (Simplified)', allow_context_sensing: false };
+  const pipeline = runCompanionPipeline(ctx, ctx.language, 4);
+  const actual = await requestAiCompletion({ messages: [{ role: 'system', content: pipeline.system }, { role: 'user', content: pipeline.user }], max_tokens: 900, purpose: 'perspective' });
+  const data = await actual.json();
+  const raw = data.choices[0].message.content;
+  result.textContent += '\nExisting policy packet output:\n' + raw;
+  const candidates = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+  if (!candidates.every(candidate => /[\u3400-\u9fff]/.test(candidate.text) && candidate.text.length <= 60)) throw new Error('Candidate language/length mismatch');
+  const rendered = await generateSnippet({ ...ctx, isManualRefresh: true, bypassPool: true }, true);
+  result.textContent += '\nExisting rendering pipeline result: ' + rendered.text;
+  status.textContent = 'PASS: Model loaded; local streaming + original generation prompt completed.';
+} catch (error) {
+  status.textContent = JSON.stringify(getLocalAiStatus(), null, 2);
+  result.textContent += '\nFAIL: ' + (error?.stack || String(error));
+} finally { clearInterval(timer); }
+</script></body></html>

@@ -25,7 +25,7 @@ const TermsOfService: React.FC = () => {
                 <section className="space-y-4">
                     <h2 className="text-2xl font-semibold">2. Browser Extension Specifics</h2>
                     <p>When you install the StartlyTab Chrome Extension, the Service will override your default "New Tab" page. You can restore your original browser settings at any time by disabling or removing the extension via your browser's extension management page.</p>
-                    <p>The Extension requires certain permissions (such as Bookmarks or Tabs) to provide core functionality, including shortcut importing and search capabilities. We do not use these permissions to track your browsing history or collect sensitive personal information.</p>
+                    <p>The Extension requires certain permissions (Bookmarks, Tabs, Search, and Storage) to provide bookmark import, adding the active page as a gateway, optional context-aware signals, saving preferences, and search from the new tab page. Sign-in is completed on the official StartlyTab website and then securely synchronized back to the extension. By default, StartlyTab uses the browser's default search flow, and if you choose another search provider we route queries to the provider you selected. We do not use these permissions to sell your data or build a separate browsing-history profile.</p>
                 </section>
 
                 <section className="space-y-4">

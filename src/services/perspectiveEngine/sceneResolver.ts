@@ -60,11 +60,15 @@ function resolveModifiers(input: EngineInput): { modifiers: SceneModifier[]; evi
     evidence.push(`reentry:${input.idleBucket}`);
   }
 
-  if (input.isManualRefresh) {
+  if (input.isManualRefresh && !input.isNewEnvironment) {
     modifiers.push('manual_refresh');
     evidence.push(`refresh_streak:${input.consecutiveClicks}`);
   }
-  if (input.isManualRefresh && input.consecutiveClicks >= 3) modifiers.push('refresh_streak');
+  if (input.isPageReload && !input.isNewEnvironment) {
+    modifiers.push('page_reload');
+    evidence.push(`page_reload_streak:${input.consecutiveClicks}`);
+  }
+  if (input.isManualRefresh && !input.isNewEnvironment && input.consecutiveClicks >= 3) modifiers.push('refresh_streak');
   if (input.hasAudibleTab) modifiers.push('audio_present');
 
   const hasSustainedLateActivity = (input.sessionDurationMinutes || 0) >= 60
@@ -94,7 +98,10 @@ export function resolveScene(input: EngineInput): SceneResolution {
   if (input.clickedEmotion) {
     scene = 'emotional_checkin';
     evidence.unshift(`explicit_emotion:${input.clickedEmotion}`);
-  } else if (modifiers.includes('refresh_streak')) {
+  } else if (input.isEmotionFollowup && input.activeEmotion) {
+    scene = 'emotional_followup';
+    evidence.unshift(`recent_explicit_emotion:${input.activeEmotion}`);
+  } else if (modifiers.includes('manual_refresh')) {
     scene = 'refresh_loop';
   } else if (modifiers.includes('recent_return')) {
     scene = 'quiet_return';

@@ -1,43 +1,33 @@
 {
     "manifest_version": 3,
     "name": "StartlyTab",
-    "version": "1.0.3",
+    "version": "1.0.11",
     "description": "A small pause, built into your day. A beautiful new tab page with gateway shortcuts.",
     "permissions": [
         "bookmarks",
-        "scripting",
-        "management",
         "tabs",
-        "favicon",
-        "identity",
-        "downloads",
         "search",
-        "storage"
+        "storage",
+        "sidePanel"
     ],
-    "host_permissions": [
-        "<all_urls>"
-    ],
-    "content_security_policy": {
-        "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https://accounts.google.com https://*.googleapis.com https://*.firebaseapp.com https://*.firebase.com https://*.supabase.co https://open.bigmodel.cn https://api.siliconflow.cn https://api.deepseek.com;"
-    },
-    "oauth2": {
-        "client_id": "4260709449-hvmd55u8rt4vrfrh8sduqkcjr3f35gar.apps.googleusercontent.com",
-        "scopes": [
-            "openid",
-            "email",
-            "profile"
-        ]
-    },
     "chrome_url_overrides": {
         "newtab": "index.html"
     },
     "action": {
-        "default_popup": "src/extension/popup.html",
-        "default_title": "Add Gateway"
+        "default_title": "Add Gateway",
+        "default_icon": {
+            "16": "icons/icon-16x16.png",
+            "32": "icons/icon-32x32.png",
+            "48": "icons/icon-64x64.png",
+            "128": "icons/icon-128x128.png"
+        }
     },
     "background": {
-        "service_worker": "background.js",
+        "service_worker": "assets/background.js",
         "type": "module"
+    },
+    "content_security_policy": {
+        "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self'; connect-src 'self' https://www.startlytab.com https://*.supabase.co https://huggingface.co https://*.huggingface.co https://*.hf.co;"
     },
     "commands": {
         "_execute_action": {
@@ -45,31 +35,24 @@
                 "default": "Ctrl+Shift+U",
                 "mac": "Command+Shift+U"
             },
-            "description": "Open Gateway Adder"
+            "description": "Open Add Gateway side panel"
         }
     },
     "icons": {
-        "128": "icons/icon-512x512.png"
+        "16": "icons/icon-16x16.png",
+        "32": "icons/icon-32x32.png",
+        "48": "icons/icon-64x64.png",
+        "128": "icons/icon-128x128.png"
     },
-    "web_accessible_resources": [
-        {
-            "resources": [
-                "assets/*",
-                "icons/*"
-            ],
-            "matches": [
-                "<all_urls>"
-            ]
-        }
-    ],
     "externally_connectable": {
         "matches": [
-            "http://localhost:*/*",
-            "http://127.0.0.1:*/*",
-            "https://startlytab.com/*",
-            "https://*.vercel.app/*",
-            "https://startlytab.featurebase.app/*"
+            "https://www.startlytab.com/*",
+            "https://startlytab.com/*"
         ]
     },
-    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx7b7uP0zZhaejAT9tN7cgtE+ToJ9lXzcAMmOdrCnW5iiVlSSsrbgILDkVTUMlbiil0thZWfuVBEpssZhQ/GK1A7R9przQXJfMKtZQZ26EMBJMDWcGoqYbeIPIJhXdp0J0/KrY68wlXqZBDwQA92OEpXvFeY5xbWr3wQyRlN+R8sLqS04wXzz5PSz8jNKMwNEDSoXVRSbu9jSNNgkSP9Q3VonPLnJKi9/SjEyBKdQegpi8NvH0fPy7Cf6cRIpBTMOZYFwDOAlVzcNtguZKlyucuPZr+t8Nqa72twBw8GO6BrMyy7RDxrm+FcXc+RLLkUICOrHiOlbAXgvqAEdtylKkwIDAQAB"
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx7b7uP0zZhaejAT9tN7cgtE+ToJ9lXzcAMmOdrCnW5iiVlSSsrbgILDkVTUMlbiil0thZWfuVBEpssZhQ/GK1A7R9przQXJfMKtZQZ26EMBJMDWcGoqYbeIPIJhXdp0J0/KrY68wlXqZBDwQA92OEpXvFeY5xbWr3wQyRlN+R8sLqS04wXzz5PSz8jNKMwNEDSoXVRSbu9jSNNgkSP9Q3VonPLnJKi9/SjEyBKdQegpi8NvH0fPy7Cf6cRIpBTMOZYFwDOAlVzcNtguZKlyucuPZr+t8Nqa72twBw8GO6BrMyy7RDxrm+FcXc+RLLkUICOrHiOlbAXgvqAEdtylKkwIDAQAB",
+    "minimum_chrome_version": "116",
+    "side_panel": {
+        "default_path": "popup.html"
+    }
 }

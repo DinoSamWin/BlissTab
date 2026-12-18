@@ -62,8 +62,6 @@ const getAppUrl = () => {
 const IS_EXTENSION = typeof window !== 'undefined' && 
                      window.location.protocol === 'chrome-extension:';
 
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
-
 // ─────────────────────────────────────────────
 // Rate Limiter (front-end, session-level)
 // ─────────────────────────────────────────────
@@ -408,60 +406,7 @@ async function signInWithGoogleWeb(): Promise<AuthResult> {
 }
 
 async function signInWithGoogleExtension(): Promise<AuthResult> {
-  try {
-    const clientId = GOOGLE_CLIENT_ID || '4260709449-hvmd55u8rt4vrfrh8sduqkcjr3f35gar.apps.googleusercontent.com';
-    // @ts-ignore
-    const redirectUri = chrome.identity.getRedirectURL();
-    const nonce = Math.random().toString(36).substring(7);
-
-    const authUrl = [
-      'https://accounts.google.com/o/oauth2/v2/auth',
-      `?client_id=${clientId}`,
-      `&response_type=id_token`,
-      `&redirect_uri=${encodeURIComponent(redirectUri)}`,
-      `&scope=email%20profile%20openid`,
-      `&nonce=${nonce}`,
-      `&prompt=select_account`,
-    ].join('');
-
-    const redirectUrl: string = await new Promise((resolve, reject) => {
-      // @ts-ignore
-      chrome.identity.launchWebAuthFlow({ url: authUrl, interactive: true }, (url: string | undefined) => {
-        // @ts-ignore
-        if (chrome.runtime.lastError) {
-          // @ts-ignore
-          reject(new Error(chrome.runtime.lastError.message));
-        } else if (url) {
-          resolve(url);
-        } else {
-          reject(new Error('No redirect URL returned'));
-        }
-      });
-    });
-
-    const hash = new URL(redirectUrl).hash.substring(1);
-    const params = new URLSearchParams(hash);
-    const idToken = params.get('id_token');
-
-    if (!idToken) throw new Error('No id_token in redirect');
-
-    const credential = GoogleAuthProvider.credential(idToken);
-    if (!auth) throw new Error('Firebase not configured');
-    
-    console.log('[Auth] Attempting Firebase sign-in with id_token...');
-    const result = await signInWithCredential(auth, credential);
-    console.log('[Auth] Google Extension sign-in success:', result.user?.email);
-    
-    return { user: firebaseUserToAppUser(result.user) };
-  } catch (e: any) {
-    console.error('[Auth] Google Extension sign-in error:', e.message || e);
-    // Propagate more descriptive errors if available
-    const msg = e.message || 'unknown';
-    if (msg.includes('lastError') || msg.includes('cancel')) {
-      return { error: 'cancelled' };
-    }
-    return { error: msg };
-  }
+  return handleExtensionRedirectAuth('google.com');
 }
 
 
@@ -516,7 +461,16 @@ export async function signInWithX(): Promise<AuthResult> {
 async function handleExtensionRedirectAuth(provider: string): Promise<AuthResult> {
   try {
     const WEB_URL = import.meta.env.VITE_WEB_URL || 'https://startlytab.com';
-    const loginUrl = `${WEB_URL}/login?from_ext=true&social=${provider}`;
+    const params = new URLSearchParams({
+      source: 'extension',
+      social: provider,
+    });
+
+    if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
+      params.set('ext_id', chrome.runtime.id);
+    }
+
+    const loginUrl = `${WEB_URL}/login?${params.toString()}`;
 
     // Open a new tab for authentication
     if (typeof chrome !== 'undefined' && chrome.tabs) {

@@ -36,12 +36,19 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Extension-only: Initial sync from chrome.storage.local
     useEffect(() => {
         if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+            const fallbackTimer = window.setTimeout(() => setIsAuthChecking(false), 3000);
             chrome.storage.local.get(['focus_tab_user'], (result) => {
+                window.clearTimeout(fallbackTimer);
                 if (result.focus_tab_user) {
                     console.log('[UserContext] Found user in chrome.storage.local');
                     handleSetUser(result.focus_tab_user, false, 'StorageLocal:Initial');
                 }
+                // In the extension build Firebase is intentionally disabled. Do not
+                // render a logged-out frame until the website-synced session has been
+                // read from chrome.storage.local.
+                setIsAuthChecking(false);
             });
+            return () => window.clearTimeout(fallbackTimer);
         }
     }, []);
 
@@ -57,7 +64,11 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     useEffect(() => {
         if (!auth) {
             console.warn('[UserContext] Firebase Auth not initialized. Skipping listener.');
-            setIsAuthChecking(false);
+            const isExtensionStorageAvailable =
+                typeof chrome !== 'undefined' && !!chrome.storage?.local;
+            if (!isExtensionStorageAvailable) {
+                setIsAuthChecking(false);
+            }
             return;
         }
 

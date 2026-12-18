@@ -163,6 +163,14 @@ const LandingOptimization: React.FC<LandingOptimizationProps> = ({ onRequireLogi
                         </button>
                     </div>
 
+                    {!isExtension && (
+                        <p className="mb-8 -mt-5 text-xs text-gray-500 dark:text-gray-400 text-center">
+                            <a href="/downloads/startlytab-extension.zip" className="underline underline-offset-4">Download v1.0.11 ZIP</a>
+                            {' · '}
+                            <a href="https://github.com/DinoSamWin/BlissTab/releases/tag/v1.0.11" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">Manual installation guide</a>
+                        </p>
+                    )}
+
                     {/* Product Preview Image - Optimized for MacBook Air viewport */}
                     <div className="relative w-full max-w-[730px] lg:max-w-[850px] mx-auto animate-reveal" style={{ animationDelay: '0.3s' }}>
                         <div className="absolute -inset-4 bg-gradient-to-tr from-purple-500/10 to-yellow-500/10 rounded-[3rem] blur-3xl opacity-50 z-0" />

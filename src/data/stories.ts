@@ -8,12 +8,17 @@ export interface StoryInterview {
   answer: string | string[];
 }
 
-export interface StorySection {
+export type StorySection = {
   title?: string;
   content: string | string[] | StoryInterview[];
-  type: 'text' | 'interview' | 'feature-grid';
-  features?: StoryFeature[];
-}
+  type: 'text' | 'interview';
+  features?: never;
+} | {
+  title?: string;
+  type: 'feature-grid';
+  features: StoryFeature[];
+  content?: string | string[] | StoryInterview[];
+};
 
 export interface Story {
   id: string;

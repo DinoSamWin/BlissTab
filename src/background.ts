@@ -6,7 +6,18 @@
 
 // Listen for external messages (Web-to-Extension Sync)
 chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+    const allowedOrigins = new Set([
+        'https://startlytab.com',
+        'https://www.startlytab.com'
+    ]);
+
     if (message.type === 'AUTH_SYNC' && message.user) {
+        if (!sender.origin || !allowedOrigins.has(sender.origin)) {
+            console.warn('[Background] Rejected AUTH_SYNC from:', sender.origin || 'unknown origin');
+            sendResponse({ success: false, error: 'unauthorized_origin' });
+            return false;
+        }
+
         console.log('[Background] Received AUTH_SYNC from:', sender.origin);
         (async () => {
             try {
@@ -17,24 +28,32 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
                     'focus_tab_sync_ts': Date.now()
                 });
                 
-                // Also broadcast to any open New Tab pages to trigger immediate state update
-                const tabs = await chrome.tabs.query({ url: 'chrome://newtab/*' });
-                const internalTabs = await chrome.tabs.query({ url: chrome.runtime.getURL('*') });
-                
-                const allTabs = [...tabs, ...internalTabs];
-                for (const tab of allTabs) {
-                    if (tab.id) {
-                        try {
-                           chrome.tabs.sendMessage(tab.id, { 
-                               type: 'AUTH_SYNC_COMPLETE', 
-                               user: message.user, 
-                               token: message.token 
-                           }).catch(() => {}); // Ignore errors for inactive tabs
-                        } catch (e) {}
-                    }
+                // Notify every open extension page immediately. tabs.sendMessage targets
+                // content scripts, while the new-tab UI is itself an extension page.
+                try {
+                    await chrome.runtime.sendMessage({
+                        type: 'AUTH_SYNC_COMPLETE',
+                        user: message.user,
+                        token: message.token || null
+                    });
+                } catch {
+                    // It is valid to have no open receiver. chrome.storage remains the
+                    // durable source and will restore the session on the next new tab.
                 }
-                
-                sendResponse({ success: true });
+
+                const sourceTabId = sender.tab?.id;
+                // Keep the successful login in the same tab. This avoids briefly
+                // rendering the website app and then closing the tab, which looked
+                // like a crash even though authentication had succeeded.
+                if (typeof sourceTabId === 'number') {
+                    await chrome.tabs.update(sourceTabId, {
+                        url: chrome.runtime.getURL('index.html'),
+                        active: true
+                    });
+                    sendResponse({ success: true, redirected: true });
+                } else {
+                    sendResponse({ success: true, redirected: false });
+                }
             } catch (err: any) {
                 console.error('[Background] Failed to sync auth from web:', err);
                 sendResponse({ error: 'sync_failed' });
@@ -44,6 +63,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
     }
     return false;
 });
+console.log('[Background] Auth sync worker initialized.');
 
 // Context-aware mode stores only aggregate activation timestamps. It never
 // stores tab ids, titles, URLs, or browsing history.
@@ -64,19 +84,6 @@ async function recordAggregateTabActivation() {
         : [];
     await chrome.storage.local.set({ [TAB_ACTIVATIONS_KEY]: [...previous, now].slice(-100) });
 }
-
-// 1. Setup global initialization
-chrome.sidePanel
-    .setPanelBehavior({ openPanelOnActionClick: true })
-    .catch((error) => console.error('[Background] Failed to set panel behavior:', error));
-
-// 2. Enable side panel globally
-chrome.sidePanel.setOptions({
-    enabled: true,
-    path: 'popup.html'
-}).catch((error) => console.error('[Background] Failed to set global options:', error));
-
-console.log('[Background] Native Side Panel controller initialized.');
 
 chrome.tabs.onActivated.addListener(() => {
     recordAggregateTabActivation().catch(() => {});
@@ -102,3 +109,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     })().catch(() => sendResponse({ enabled: true, tabSwitches10m: undefined }));
     return true;
 });
+
+// The action command (including its keyboard shortcut) opens Chrome's native panel.
+// Configure at worker startup as well as installation: workers can be restarted.
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
+    .catch(error => console.error('[Background] Failed to enable side panel:', error));

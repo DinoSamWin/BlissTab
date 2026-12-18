@@ -315,7 +315,7 @@ const StoryPage: React.FC = () => {
                             <div className="mt-12 pt-10 border-t border-black/5">
                                 <div className="p-6 bg-indigo-50 rounded-3xl">
                                     <p className="text-sm text-indigo-700 font-medium leading-relaxed mb-6">
-                                        Join 10k+ focused people using StartlyTab today.
+                                        Build a calmer browser routine with StartlyTab today.
                                     </p>
                                     <Link 
                                         to={story.ctaPrimary.link}
@@ -522,7 +522,7 @@ const StoryPage: React.FC = () => {
                                 Your browser doesn't have <br className="hidden md:block" /> to feel this heavy.
                             </h2>
                             <p className="text-xl lg:text-2xl text-gray-400 font-light mb-16 max-w-2xl mx-auto leading-relaxed">
-                                Join Maya and thousands of others who turned their tab chaos into a breathing space.
+                                Turn tab chaos into a calmer breathing space with StartlyTab.
                             </p>
                             <div className="flex flex-col items-center gap-8">
                                 <Link 

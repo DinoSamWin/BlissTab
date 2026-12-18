@@ -1,4 +1,3 @@
-import { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseClient } from './supabaseService';
 import { User } from '../types';
 
@@ -26,6 +25,22 @@ export interface RedeemResponse {
   };
 }
 
+const REDEEM_ERROR_CODES = new Set<RedeemErrorCode>([
+  'INVALID_CODE',
+  'DISABLED_CODE',
+  'ALREADY_REDEEMED',
+  'EXPIRED_CODE',
+  'NOT_AUTHENTICATED',
+  'NETWORK_ERROR',
+  'UNKNOWN_ERROR',
+]);
+
+const toRedeemErrorCode = (value: unknown): RedeemErrorCode => (
+  typeof value === 'string' && REDEEM_ERROR_CODES.has(value as RedeemErrorCode)
+    ? value as RedeemErrorCode
+    : 'UNKNOWN_ERROR'
+);
+
 /**
  * Redeem a code
  */
@@ -49,194 +64,42 @@ export async function redeemCode(user: User, code: string): Promise<RedeemRespon
   }
 
   try {
-    // Normalize code: trim spaces, uppercase
-    const normalizedCode = code.trim().toUpperCase();
+    const { data, error } = await client.rpc('redeem_code', {
+      p_code: code.trim().toUpperCase(),
+      p_user_id: user.id,
+      p_email: user.email || null,
+    });
 
-    // Lookup code
-    const { data: redeemCodeData, error: lookupError } = await client
-      .from('redeem_codes')
-      .select('*')
-      .eq('code', normalizedCode)
-      .single();
+    if (error) {
+      console.error('[Redeem] Redemption service failed:', error);
+      const message = error.message || '';
+      const isMissingRpc = error.code === 'PGRST202'
+        || (/redeem_code/i.test(message) && /not find|schema cache/i.test(message));
 
-    if (lookupError || !redeemCodeData) {
       return {
         ok: false,
-        error_code: 'INVALID_CODE',
-        message: 'Invalid code. Please check and try again.',
+        error_code: isMissingRpc ? 'NETWORK_ERROR' : 'UNKNOWN_ERROR',
+        message: isMissingRpc
+          ? 'Redemption service is being updated. Please try again shortly.'
+          : 'Unable to reach the redemption service. Please try again.',
       };
     }
 
-    // Check if code is enabled
-    if (redeemCodeData.status !== 'enabled') {
-      return {
-        ok: false,
-        error_code: 'DISABLED_CODE',
-        message: 'This code has been disabled.',
-      };
-    }
-
-    // Check if already redeemed
-    if (redeemCodeData.redeemed_at) {
-      // Check if redeemed by same user (idempotency)
-      if (redeemCodeData.redeemed_by_user_id === user.id) {
-        return {
-          ok: false,
-          error_code: 'ALREADY_REDEEMED',
-          message: 'You have already redeemed this code.',
-        };
-      }
-      return {
-        ok: false,
-        error_code: 'ALREADY_REDEEMED',
-        message: 'This code has already been redeemed.',
-      };
-    }
-
-    // Check if expired
-    if (redeemCodeData.expires_at) {
-      const expirationDate = new Date(redeemCodeData.expires_at);
-      const now = new Date();
-      if (expirationDate < now) {
-        return {
-          ok: false,
-          error_code: 'EXPIRED_CODE',
-          message: 'This code has expired.',
-        };
-      }
-    }
-
-    // Atomic transaction: Update redeem_codes and user_membership
-    // Note: Supabase doesn't support true transactions via client, so we use a function
-    // For production, use Supabase Edge Functions or RPC functions for atomicity
-
-    const now = new Date().toISOString();
-
-    // Update redeem_codes
-    const { error: updateCodeError } = await client
-      .from('redeem_codes')
-      .update({
-        redeemed_at: now,
-        redeemed_by_user_id: user.id,
-        redeemed_by_email: user.email,
-      })
-      .eq('id', redeemCodeData.id)
-      .is('redeemed_at', null); // Only update if not already redeemed (prevent race condition)
-
-    if (updateCodeError) {
-      // Check if it was a race condition (already redeemed)
-      const { data: checkData } = await client
-        .from('redeem_codes')
-        .select('redeemed_at, redeemed_by_user_id')
-        .eq('id', redeemCodeData.id)
-        .single();
-
-      if (checkData?.redeemed_at) {
-        if (checkData.redeemed_by_user_id === user.id) {
-          return {
-            ok: false,
-            error_code: 'ALREADY_REDEEMED',
-            message: 'You have already redeemed this code.',
-          };
-        }
-        return {
-          ok: false,
-          error_code: 'ALREADY_REDEEMED',
-          message: 'This code has already been redeemed.',
-        };
-      }
-
-      console.error('[Redeem] Failed to update redeem code:', updateCodeError);
+    const result = data as Partial<RedeemResponse> | null;
+    if (!result || typeof result.ok !== 'boolean') {
+      console.error('[Redeem] Invalid response from redemption service:', data);
       return {
         ok: false,
         error_code: 'UNKNOWN_ERROR',
-        message: 'Failed to redeem code. Please try again.',
+        message: 'The redemption service returned an invalid response. Please try again.',
       };
     }
 
-    // Upsert user_membership - try INSERT first, then UPDATE if exists
-    // This ensures RLS policies work correctly
-    let membershipError = null;
-
-    // First, try to check if membership exists
-    const { data: existingMembership } = await client
-      .from('user_membership')
-      .select('user_id, membership_since')
-      .eq('user_id', user.id)
-      .maybeSingle();
-
-    if (existingMembership) {
-      // Update existing membership
-      const { error: updateError } = await client
-        .from('user_membership')
-        .update({
-          member_via_redeem: true,
-          redeem_code_id: redeemCodeData.id,
-          membership_since: existingMembership.membership_since || now, // Preserve existing or set new
-          updated_at: now,
-        })
-        .eq('user_id', user.id);
-
-      membershipError = updateError;
-      console.log('[Redeem] Updating existing membership');
-    } else {
-      // Insert new membership
-      // First ensure user_data exists (required for RLS policy)
-      const { error: userDataError } = await client
-        .from('user_data')
-        .upsert({
-          user_id: user.id,
-          email: user.email,
-          data: {},
-          updated_at: now,
-        }, {
-          onConflict: 'user_id',
-        });
-
-      if (userDataError) {
-        console.warn('[Redeem] Failed to ensure user_data exists:', userDataError);
-        // Continue anyway, RLS might still work
-      }
-
-      const { error: insertError } = await client
-        .from('user_membership')
-        .insert({
-          user_id: user.id,
-          email: user.email, // Migration anchor — used to re-key records if Auth provider changes
-          is_subscribed: false,
-          member_via_redeem: true,
-          redeem_code_id: redeemCodeData.id,
-          membership_since: now,
-          updated_at: now,
-        });
-
-      membershipError = insertError;
-      console.log('[Redeem] Inserting new membership');
-    }
-
-    if (membershipError) {
-      console.error('[Redeem] Failed to update membership:', membershipError);
-      console.error('[Redeem] Membership error details:', {
-        code: membershipError.code,
-        message: membershipError.message,
-        details: membershipError.details,
-        hint: membershipError.hint
-      });
-
-      // Try to rollback redeem_codes update (best effort)
-      await client
-        .from('redeem_codes')
-        .update({
-          redeemed_at: null,
-          redeemed_by_user_id: null,
-          redeemed_by_email: null,
-        })
-        .eq('id', redeemCodeData.id);
-
+    if (!result.ok) {
       return {
         ok: false,
-        error_code: 'UNKNOWN_ERROR',
-        message: `Failed to update membership: ${membershipError.message || 'Please try again.'}`,
+        error_code: toRedeemErrorCode(result.error_code),
+        message: result.message || 'Failed to redeem code. Please try again.',
       };
     }
 
@@ -251,8 +114,8 @@ export async function redeemCode(user: User, code: string): Promise<RedeemRespon
     console.error('[Redeem] Error redeeming code:', error);
     return {
       ok: false,
-      error_code: 'UNKNOWN_ERROR',
-      message: 'An unexpected error occurred. Please try again.',
+      error_code: 'NETWORK_ERROR',
+      message: 'Unable to reach the redemption service. Please try again.',
     };
   }
 }
@@ -272,31 +135,19 @@ export async function fetchUserMembership(userId: string): Promise<{
   }
 
   try {
-    const { data: list, error } = await client
-      .from('user_membership')
-      .select('is_subscribed, member_via_redeem, membership_since')
-      .eq('user_id', userId)
-      .limit(1);
+    const { data, error } = await client.rpc('get_redeem_membership', {
+      p_user_id: userId,
+    });
 
     if (error) {
-      throw error;
-    }
-
-    const data = list && list.length > 0 ? list[0] : null;
-
-    if (!data) {
-      // No membership record, return defaults
-      return {
-        isSubscribed: false,
-        memberViaRedeem: false,
-        membershipSince: null,
-      };
+      console.error('[Redeem] Membership service failed:', error);
+      return null;
     }
 
     return {
-      isSubscribed: data.is_subscribed || false,
-      memberViaRedeem: data.member_via_redeem || false,
-      membershipSince: data.membership_since || null,
+      isSubscribed: data?.is_subscribed === true,
+      memberViaRedeem: data?.member_via_redeem === true,
+      membershipSince: typeof data?.membership_since === 'string' ? data.membership_since : null,
     };
   } catch (error) {
     console.error('[Redeem] Failed to fetch membership:', error);
@@ -470,4 +321,3 @@ export async function toggleRedeemFeature(
     }
   }
 }
-

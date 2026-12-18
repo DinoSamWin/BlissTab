@@ -27,8 +27,20 @@ export type SignalConfidence = 'high' | 'medium' | 'low' | 'unknown';
 export type TabCountBucket = 'unknown' | 'light' | 'normal' | 'heavy' | 'overloaded';
 export type IdleBucket = 'unknown' | 'active' | 'away' | 'long_away';
 
+export type EmotionTransition =
+  | 'none'
+  | 'first_signal'
+  | 'same_emotion'
+  | 'uplift'
+  | 'drop'
+  | 'settling'
+  | 'difficult_shift'
+  | 'other_shift'
+  | 'followup';
+
 export interface EngineInput {
   localDate: string;
+  timezone: string;
   weekday: number;
   timeBlock: TimeBlock;
   dayKind: DayKind;
@@ -48,6 +60,10 @@ export interface EngineInput {
   reentryState: 'recent_return' | 'continuous' | 'unknown';
 
   clickedEmotion?: EmotionType;
+  previousEmotion?: EmotionType;
+  activeEmotion?: EmotionType;
+  emotionTransition: EmotionTransition;
+  isEmotionFollowup: boolean;
   trigger: PerspectiveTrigger;
   rawTabCount?: number;
   rawIdleMinutes?: number;
@@ -57,6 +73,8 @@ export interface EngineInput {
   isNewUser: boolean;
   isFirstInTimeBlock: boolean;
   isManualRefresh: boolean;
+  isPageReload: boolean;
+  isNewEnvironment: boolean;
   tabSwitches10m?: number;
 
   weather?: string;
@@ -96,6 +114,7 @@ export type OverrideScene =
   | 'quiet_return'
   | 'overloaded_browser'
   | 'emotional_checkin'
+  | 'emotional_followup'
   | 'refresh_loop';
 
 export type Scene = BaseTimeScene | OverrideScene;
@@ -115,6 +134,7 @@ export type SceneModifier =
   | 'tab_overload'
   | 'rapid_switching'
   | 'recent_return'
+  | 'page_reload'
   | 'manual_refresh'
   | 'refresh_streak'
   | 'audio_present'
@@ -180,11 +200,16 @@ export type Dimension =
   | 'dictionary'
   | 'sensory'
   | 'ritual'
+  | 'philosophical'
   | 'mixed';
 
 export interface NoveltyPlan {
+  deliveryPlan: ReturnType<typeof import('../perspectiveMemoryService').buildDeliveryPlan>;
+  allowStateGuess: boolean;
+  conversationMemory: ReturnType<typeof import('../perspectiveMemoryService').buildConversationMemory>;
   targetTrack: PerspectiveContentTrack;
   allowedTracks: PerspectiveContentTrack[];
+  cacheFillTracks: PerspectiveContentTrack[];
   avoidSemanticCores: string[];
   avoidActions: string[];
   avoidObjects: string[];
@@ -192,6 +217,7 @@ export interface NoveltyPlan {
   avoidOpeners: string[];
   avoidSentenceShapes: string[];
   recentTexts: string[];
+  recentProductivityCount: number;
   rotationReason: string;
 }
 
@@ -205,6 +231,9 @@ export interface PipelineState {
   emotionBias: EmotionBias;
   strategy: ResponseStrategy;
   dimension: Dimension;
+  /** Stable across reload/New Perspective triggers while the real environment is unchanged. */
+  environmentFingerprint: string;
+  /** Exact rendering state, including the current interaction/rotation stage. */
   stateFingerprint: string;
   noveltyPlan: NoveltyPlan;
   knownFacts: string[];

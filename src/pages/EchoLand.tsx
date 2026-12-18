@@ -168,7 +168,7 @@ const EchoLand: React.FC = () => {
         }
 
         if (isDay7Plus && last7DaysLogs.length > 0) {
-            await fetchAdvice(proportions as any, language);
+            await fetchAdvice(proportions as any, language, { force: true });
             localStorage.setItem('last_echo_refresh_date', new Date().toDateString());
             setToast({ message: isCN ? '报告已刷新，深度感知同步成功' : 'Report refreshed, deep perception synchronized.', type: 'success' });
         } else {

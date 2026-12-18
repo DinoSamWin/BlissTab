@@ -1,6 +1,9 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { QuickLink, AppState } from '../types';
-import { syncToCloud } from '../services/supabaseService';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { QuickLink, AppState, User } from '../types';
+import { syncToCloud, fetchFromCloud } from '../services/supabaseService';
+import { APP_VERSION, DEFAULT_REQUESTS } from '../constants';
+import { REGIONAL_DEFAULT_LINKS } from '../services/environmentService';
+import { normalizeUrl, canonicalizeUrl } from '../services/urlCanonicalService';
 
 // Helper to read app state from localStorage
 const getAppState = (): AppState | null => {
@@ -14,9 +17,8 @@ const getAppState = (): AppState | null => {
 };
 
 const SidePanel: React.FC = () => {
-    // 1. Initial State from URL
-    const queryParams = useMemo(() => new URLSearchParams(window.location.search), []);
-    const tabId = parseInt(queryParams.get('tabId') || '0', 10);
+    const activeTabId = useRef<number | undefined>(undefined);
+    const [errorMessage, setErrorMessage] = useState('');
 
     // 2. Form State
     const [url, setUrl] = useState('');
@@ -32,10 +34,10 @@ const SidePanel: React.FC = () => {
     const [shortcut, setShortcut] = useState<string>('');
 
     // Authentication state
-    const [user, setUser] = useState(() => {
-        const saved = localStorage.getItem('focus_tab_user');
-        return saved ? JSON.parse(saved) : null;
-    });
+    const readUser = (): User | null => {
+        try { return JSON.parse(localStorage.getItem('focus_tab_user') || 'null'); }
+        catch { return null; }
+    };
 
     const refreshShortcut = useCallback(() => {
         if (typeof chrome !== 'undefined' && chrome.commands) {
@@ -44,13 +46,11 @@ const SidePanel: React.FC = () => {
                 if (actionCommand && actionCommand.shortcut) {
                     setShortcut(actionCommand.shortcut);
                 } else {
-                    const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-                    setShortcut(isMac ? 'Command+Shift+S' : 'Ctrl+Shift+S');
+                    setShortcut('Not assigned');
                 }
             });
         } else {
-            const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-            setShortcut(isMac ? 'Command+Shift+S' : 'Ctrl+Shift+S');
+            setShortcut('Not assigned');
         }
     }, []);
 
@@ -74,82 +74,94 @@ const SidePanel: React.FC = () => {
         }
     }, []);
 
-    // Effect to handle initialization and URL parameter syncing
     useEffect(() => {
-        const initialParams = new URLSearchParams(window.location.search);
-        const urlParam = initialParams.get('url') || '';
-        const titleParam = initialParams.get('title') || '';
-        const iconParam = initialParams.get('icon') || null;
-
-        if (!urlParam && typeof chrome !== 'undefined' && chrome.tabs) {
-            chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-                if (tabs && tabs.length > 0) {
-                    const activeTab = tabs[0];
-                    setUrl(activeTab.url || '');
-                    setTitle(activeTab.title || '');
-                    setIconUrl(activeTab.favIconUrl || null);
-                }
+        if (typeof chrome === 'undefined' || !chrome.tabs) return;
+        let disposed = false;
+        let revision = 0;
+        let lastTabSignature = '';
+        const updateActiveTab = () => {
+            const requestRevision = ++revision;
+            chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
+                if (disposed || requestRevision !== revision) return;
+                const tab = tabs[0];
+                const signature = JSON.stringify([tab?.id, tab?.url, tab?.title, tab?.favIconUrl]);
+                if (signature === lastTabSignature) return;
+                lastTabSignature = signature;
+                activeTabId.current = tab?.id;
+                const supported = tab?.url && /^https?:\/\//i.test(tab.url);
+                setUrl(supported ? tab.url! : '');
+                setTitle(supported ? tab.title || '' : '');
+                setIconUrl(supported ? tab.favIconUrl || null : null);
+                setStatus('idle');
+                setErrorMessage('');
             });
-        } else {
-            setUrl(urlParam);
-            setTitle(titleParam);
-            setIconUrl(iconParam);
-        }
-
+        };
+        const onUpdated = (id: number, changes: { url?: string; title?: string; favIconUrl?: string; status?: string }) => {
+            if (id === activeTabId.current && (changes.url || changes.title || changes.favIconUrl || changes.status === 'complete')) {
+                updateActiveTab();
+            }
+        };
+        const onFocus = () => { refreshShortcut(); refreshCategories(); updateActiveTab(); };
+        const onStorage = (event: StorageEvent) => {
+            if (event.key === 'focus_tab_state') refreshCategories();
+        };
+        updateActiveTab();
         refreshShortcut();
         refreshCategories();
-    }, [refreshShortcut, refreshCategories]);
-
-    useEffect(() => {
-        // Listen for navigations in THIS SPECIFIC tab to update the form
-        // This handles the "Refresh Page" case while the panel is open
-        const handleTabUpdate = (id: number, changeInfo: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => {
-            if (id === tabId && changeInfo.status === 'complete') {
-                console.log('[SidePanel] Tab refreshed, updating data...');
-                setUrl(tab.url || '');
-                setTitle(tab.title || '');
-                if (tab.favIconUrl) setIconUrl(tab.favIconUrl);
-            }
-        };
-
-        if (typeof chrome !== 'undefined' && chrome.tabs) {
-            chrome.tabs.onUpdated.addListener(handleTabUpdate);
-        }
-
-        const handleStorageChange = (e: StorageEvent) => {
-            if (e.key === 'focus_tab_user') {
-                setUser(e.newValue ? JSON.parse(e.newValue) : null);
-            }
-        };
-        window.addEventListener('storage', handleStorageChange);
-
-        window.addEventListener('focus', () => {
-            refreshShortcut();
-            refreshCategories();
-            const savedUser = localStorage.getItem('focus_tab_user');
-            if (savedUser) setUser(JSON.parse(savedUser));
-        });
-
+        chrome.tabs.onActivated.addListener(updateActiveTab);
+        chrome.tabs.onUpdated.addListener(onUpdated);
+        window.addEventListener('focus', onFocus);
+        window.addEventListener('storage', onStorage);
         return () => {
-            chrome.tabs.onUpdated.removeListener(handleTabUpdate);
-            window.removeEventListener('storage', handleStorageChange);
+            disposed = true;
+            chrome.tabs.onActivated.removeListener(updateActiveTab);
+            chrome.tabs.onUpdated.removeListener(onUpdated);
+            window.removeEventListener('focus', onFocus);
+            window.removeEventListener('storage', onStorage);
         };
-    }, [tabId, refreshShortcut, refreshCategories]);
+    }, [refreshShortcut, refreshCategories]);
 
     const handleSave = async () => {
         setIsSaving(true);
         setStatus('idle');
+        setErrorMessage('');
 
         try {
-            const appState = getAppState();
-            if (!appState) throw new Error('Could not load app state');
+            const normalizedUrl = normalizeUrl(url);
+            const parsedUrl = new URL(normalizedUrl);
+            if (!/^https?:$/.test(parsedUrl.protocol) || !parsedUrl.hostname) {
+                throw new Error('Enter a valid HTTP or HTTPS website URL.');
+            }
+            const canonicalUrl = canonicalizeUrl(normalizedUrl);
+            // Read at save time so another new tab's changes are not overwritten.
+            const user = readUser();
+            let appState = getAppState();
+            let canSync = false;
+            if (user) {
+                const cloud = await fetchFromCloud(user.id, user.email);
+                if (cloud.status === 'error') throw new Error('Could not load your cloud data. Please retry before saving.');
+                if (readUser()?.id !== user.id) throw new Error('Your account changed. Please retry.');
+                // Prefer the latest local state; hydrate from cloud on first panel-only use.
+                appState = getAppState() || (cloud.status === 'success' ? cloud.data as AppState : null);
+                canSync = true;
+            }
+            appState = appState || {
+                version: APP_VERSION, links: REGIONAL_DEFAULT_LINKS.GLOBAL,
+                requests: DEFAULT_REQUESTS, pinnedSnippetId: null,
+                language: 'English', theme: 'light', user: null
+            };
+            if ((appState.links || []).some(link => {
+                if (link.type === 'group-placeholder') return false;
+                try { return canonicalizeUrl(link.url) === canonicalUrl; } catch { return false; }
+            })) throw new Error('This website is already saved.');
 
             const categoryToUse = customCategory.trim() || selectedCategory || 'Quick Access';
 
             const newLink: QuickLink = {
-                id: Date.now().toString(),
-                url: url,
-                title: title,
+                id: crypto.randomUUID(),
+                url: normalizedUrl,
+                canonicalUrl,
+                title: title.trim(),
                 icon: iconUrl,
                 color: '#E5E7EB',
                 category: categoryToUse,
@@ -160,23 +172,21 @@ const SidePanel: React.FC = () => {
             const updatedState = { ...appState, links: updatedLinks, user: user };
             localStorage.setItem('focus_tab_state', JSON.stringify({ ...updatedState, user: null }));
 
-            if (user) {
+            if (user && canSync) {
                 try {
                     await syncToCloud(updatedState);
                 } catch (cloudError) {
                     console.error('[SidePanel] Cloud sync failed:', cloudError);
+                    setErrorMessage('Saved on this device. Cloud sync failed. Your local copy is kept.');
                 }
             }
 
             setStatus('success');
-            setTimeout(() => {
-                setStatus('idle');
-                window.close();
-            }, 800);
             refreshCategories();
         } catch (error) {
             console.error('Failed to save link', error);
             setStatus('error');
+            setErrorMessage(error instanceof Error ? error.message : 'Could not save this website.');
         } finally {
             setIsSaving(false);
         }
@@ -206,7 +216,7 @@ const SidePanel: React.FC = () => {
                     <input
                         type="text"
                         value={url}
-                        onChange={(e) => setUrl(e.target.value)}
+                        onChange={(e) => { setUrl(e.target.value); setStatus('idle'); }}
                         className="w-full bg-gray-50 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-2xl px-5 py-4 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-gray-800 dark:text-gray-100 placeholder-gray-400 transition-all font-medium"
                         placeholder="https://..."
                     />
@@ -257,7 +267,7 @@ const SidePanel: React.FC = () => {
                         <input
                             type="text"
                             value={title}
-                            onChange={(e) => setTitle(e.target.value)}
+                            onChange={(e) => { setTitle(e.target.value); setStatus('idle'); }}
                             placeholder="Site Title"
                             className="w-full bg-gray-50 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-2xl px-5 py-4 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-gray-800 dark:text-gray-100 font-medium"
                         />
@@ -286,6 +296,7 @@ const SidePanel: React.FC = () => {
                 </div>
             </div>
 
+            {errorMessage && <p role="status" className="px-8 text-sm text-amber-700 dark:text-amber-400">{errorMessage}</p>}
             {/* Bottom Actions */}
             <div className="px-8 py-8 space-y-6 border-t border-gray-100 dark:border-white/5 bg-white/50 dark:bg-black/20 backdrop-blur-xl">
                 <div className="flex gap-4">
@@ -297,7 +308,7 @@ const SidePanel: React.FC = () => {
                     </button>
                     <button
                         onClick={handleSave}
-                        disabled={isSaving || !title || !url}
+                        disabled={isSaving || !title.trim() || !url.trim() || status === 'success'}
                         className={`flex-1 py-4 rounded-full text-[11px] font-bold uppercase tracking-[0.2em] transition-all ${status === 'success'
                                 ? 'bg-green-500 text-white'
                                 : 'bg-black dark:bg-white text-white dark:text-black hover:opacity-90 active:scale-[0.98] shadow-xl shadow-black/20 dark:shadow-white/5'

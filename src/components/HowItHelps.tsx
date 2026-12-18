@@ -63,11 +63,11 @@ const CAPTIONS = [
 ] as const;
 
 // ─── Panel 1 ── A Cleaner Starting Point ──────────────────────────────────────
-const Panel1 = () => (
+const Panel1 = ({ isLoaded }: { isLoaded: boolean }) => (
     <div className="relative rounded-[2rem] overflow-hidden shadow-2xl bg-white aspect-square">
         {/* Product screenshot — fills entire card */}
         <img
-            src="/images/redesign/homepage-3-pic-1.webp"
+            src={isLoaded ? "/images/redesign/homepage-3-pic-1.webp" : ''}
             alt="StartlyTab cleaner new tab screen — a calm message and quick-access shortcuts"
             width={820}
             height={820}
@@ -86,11 +86,11 @@ const Panel1 = () => (
 );
 
 // ─── Panel 2 ── A Small Reset in the Noise ────────────────────────────────────
-const Panel2 = () => (
+const Panel2 = ({ isLoaded }: { isLoaded: boolean }) => (
     <div className="relative w-full aspect-square">
         {/* Layer 1: Background decoration (ARIA-hidden, empty alt) */}
         <img
-            src="/images/redesign/homepage-moment-card-bg.webp"
+            src={isLoaded ? "/images/redesign/homepage-moment-card-bg.webp" : ''}
             alt=""
             aria-hidden="true"
             className="absolute inset-0 w-full h-full object-contain z-0 pointer-events-none"
@@ -110,7 +110,7 @@ const Panel2 = () => (
 
             {/* Layer 3: Tabs Composite Image */}
             <img
-                src="/images/redesign/homepage-moment-tabs-work-stress.webp"
+                src={isLoaded ? "/images/redesign/homepage-moment-tabs-work-stress.webp" : ''}
                 alt="StartlyTab moment tabs for morning, afternoon slump, work stress, and late night"
                 className="block w-full h-auto mt-[28px] object-contain"
                 loading="lazy"
@@ -121,7 +121,7 @@ const Panel2 = () => (
 
             {/* Layer 4: Message Card Composite Image */}
             <img
-                src="/images/redesign/homepage-work-stress-message-card.webp"
+                src={isLoaded ? "/images/redesign/homepage-work-stress-message-card.webp" : ''}
                 alt="StartlyTab calming message card for work stress"
                 className="block w-full h-auto mt-[16px] object-contain"
                 loading="lazy"
@@ -147,12 +147,12 @@ const Panel2 = () => (
 );
 
 // ─── Panel 3 ── Made to Feel Like Yours ───────────────────────────────────────
-const Panel3 = () => (
+const Panel3 = ({ isLoaded }: { isLoaded: boolean }) => (
     <div className="relative w-full aspect-square bg-white rounded-[2rem] shadow-2xl flex flex-col overflow-hidden">
         <div className="flex flex-col flex-1 p-[28px_32px_32px] md:p-[32px_40px_40px]">
             {/* Top: Input Area composite image */}
             <img
-                src="/images/redesign/homepage-3-feel-yours-input.webp"
+                src={isLoaded ? "/images/redesign/homepage-3-feel-yours-input.webp" : ''}
                 alt="Custom message input in StartlyTab"
                 className="block w-full h-auto object-contain"
                 loading="lazy"
@@ -190,7 +190,7 @@ const Panel3 = () => (
 
             {/* Bottom-ish: Preview Area composite image */}
             <img
-                src="/images/redesign/homepage-3-feel-yours-preview.webp"
+                src={isLoaded ? "/images/redesign/homepage-3-feel-yours-preview.webp" : ''}
                 alt="StartlyTab preview of a personalized gentle message"
                 className="block w-full h-auto object-contain"
                 loading="lazy"
@@ -218,6 +218,25 @@ const PANELS = [Panel1, Panel2, Panel3];
 const HowItHelps: React.FC = () => {
     const [activeIndex, setActiveIndex] = useState(0);
     const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+    // Optimization: Only load panel images when their tab is active or about to be active
+    const [loadedTabs, setLoadedTabs] = useState<boolean[]>(() => {
+        const initial = new Array(TABS.length).fill(false);
+        initial[0] = true;
+        initial[1] = true; // preload next
+        return initial;
+    });
+
+    useEffect(() => {
+        setLoadedTabs(prev => {
+            const nextIndex = (activeIndex + 1) % TABS.length;
+            if (prev[activeIndex] && prev[nextIndex]) return prev;
+            const next = [...prev];
+            next[activeIndex] = true;
+            next[nextIndex] = true;
+            return next;
+        });
+    }, [activeIndex]);
 
     const startTimer = useCallback(() => {
         if (timerRef.current) clearInterval(timerRef.current);
@@ -387,7 +406,7 @@ const HowItHelps: React.FC = () => {
                                             : 'opacity-0 translate-y-1 pointer-events-none z-0',
                                     ].join(' ')}
                                 >
-                                    <Panel />
+                                    <Panel isLoaded={loadedTabs[index]} />
                                 </article>
                             );
                         })}

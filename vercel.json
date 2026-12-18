@@ -6,12 +6,40 @@
   "framework": "vite",
   "rewrites": [
     {
+      "source": "/api/ai",
+      "destination": "/api/ai"
+    },
+    {
       "source": "/privacy",
       "destination": "/privacy/index.html"
     },
     {
       "source": "/privacy/",
       "destination": "/privacy/index.html"
+    },
+    {
+      "source": "/subscription",
+      "destination": "/subscription/index.html"
+    },
+    {
+      "source": "/use-cases/:slug",
+      "destination": "/use-cases/:slug/index.html"
+    },
+    {
+      "source": "/compare/:slug",
+      "destination": "/compare/:slug/index.html"
+    },
+    {
+      "source": "/features/:slug",
+      "destination": "/features/:slug/index.html"
+    },
+    {
+      "source": "/workflows/:slug",
+      "destination": "/workflows/:slug/index.html"
+    },
+    {
+      "source": "/stories/:slug",
+      "destination": "/stories/:slug/index.html"
     },
     {
       "source": "/(.*)",
@@ -35,6 +63,18 @@
           "value": "1; mode=block"
         }
       ]
+    }
+  ],
+  "functions": {
+    "api/ai.ts": {
+      "maxDuration": 60
+    }
+  },
+  "redirects": [
+    {
+      "source": "/downloads/startlytab-extension.zip",
+      "destination": "https://github.com/DinoSamWin/BlissTab/releases/download/v1.0.11/startlytab-extension.zip",
+      "permanent": false
     }
   ]
 }

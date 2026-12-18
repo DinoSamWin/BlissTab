@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppState, ToastMessage, User, Theme, SubscriptionTier } from './types';
-import { APP_VERSION, DEFAULT_REQUESTS, SearchEngine } from './constants';
+import { APP_VERSION, DEFAULT_REQUESTS, migrateLegacyDefaultRequests, SearchEngine } from './constants';
 import { REGIONAL_SEARCH_ENGINES, REGIONAL_DEFAULT_LINKS, isChinaRegion } from './services/environmentService';
+import { advanceRefreshStreak, initializePageRefreshStreak, resetRefreshStreak } from './services/refreshStreakService';
+import { startLocalAiWarmup } from './services/localGemmaService';
+import { ReturnSnippetBuffer } from './services/returnSnippetBuffer';
+import { resolveCompanionState, validatePerspectiveCandidate } from './services/perspectiveEngine';
+import { PerspectiveRouterContext } from './types';
 import { generateSnippet, clearAllPerspectivePools } from './services/geminiService';
 import { signOutUser } from './services/authService';
 import { syncToCloud, fetchFromCloud } from './services/syncService';
@@ -14,12 +19,13 @@ import { canonicalizeUrl } from './services/urlCanonicalService';
 import { getLocalLogoDataUrl, downloadAndCacheLogo } from './services/gatewayLogoCacheService';
 import { fetchUserGatewayOverrides, getLogoSignedUrl } from './services/supabaseService';
 import { EmotionType, TrackType } from './types';
-import { saveEmotionLog, calculateEmotionalBaseline, getTodayEmotionClickCount, analyzeEmotionalPatterns, getEmotionLogs } from './services/emotionService';
+import { saveEmotionLog, calculateEmotionalBaseline, getTodayEmotionClickCount, analyzeEmotionalPatterns, getEmotionLogs, getMostRecentEmotionLog } from './services/emotionService';
 import { updateTrackAffinity } from './services/recommendationEngine';
 import { startTabPresence, getWebTabCount } from './services/tabPresenceService';
 import { useUser } from './contexts/UserContext';
 import Settings from './components/Settings';
 import i18n from './i18n';
+import { useTranslation } from 'react-i18next';
 import LoginPromptModal from './components/LoginPromptModal';
 import PreferenceInputModal from './components/PreferenceInputModal';
 import IntegrationGateways from './components/IntegrationGateways';
@@ -214,19 +220,13 @@ const EmotionalPulsePerceiver: React.FC<{ emotion: EmotionType | null; currentLa
   );
 };
 
-// Check if we were opened by the extension and cache it
-if (typeof window !== 'undefined') {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('source') === 'extension') {
-    sessionStorage.setItem('from_extension', 'true');
-    const extId = params.get('ext_id');
-    if (extId) sessionStorage.setItem('ext_id', extId);
-  }
-}
-
 // --- App Component ---
 
 const App: React.FC = () => {
+  useEffect(() => {
+    startLocalAiWarmup();
+  }, []);
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [pageOpenContext] = useState<PageOpenContext>(capturePageOpenContext);
 
@@ -281,6 +281,7 @@ const App: React.FC = () => {
           // Use saved user from authService if available, otherwise null
           return {
             ...parsed,
+            requests: migrateLegacyDefaultRequests(parsed.requests),
             language: parsed.language || getSystemLanguage(),
             user: savedUser,
             selectedPersona: parsed.selectedPersona || 'soulmate'
@@ -305,7 +306,7 @@ const App: React.FC = () => {
   const searchEngines = useMemo(() => {
     const list = REGIONAL_SEARCH_ENGINES[region] || (region === 'CN' ? REGIONAL_SEARCH_ENGINES.CN : REGIONAL_SEARCH_ENGINES.GLOBAL);
     if (IS_EXTENSION) return list;
-    return list.filter(e => e.id !== 'browser');
+    return list.filter((engine) => engine.id !== 'browser');
   }, [region]);
   const defaultLinks = useMemo(() => REGIONAL_DEFAULT_LINKS[region], [region]);
 
@@ -324,16 +325,18 @@ const App: React.FC = () => {
         }));
       }
 
-      // Update default search engine if not saved or if it's 'browser' on the web
+      // Extension: default to browser search unless the user has already chosen another engine.
+      // Web: keep a region-aware default engine when no preference exists.
       const savedEngine = localStorage.getItem('focus_tab_search_engine');
-      if (!savedEngine || (!IS_EXTENSION && savedEngine === 'browser')) {
-        // Extension: Use browser default as primary to satisfy Google Policy
-        // Web: Use baidu/google as per region
-        if (IS_EXTENSION) {
+      if (IS_EXTENSION) {
+        if (!savedEngine) {
+          localStorage.setItem('focus_tab_search_engine', 'browser');
           setSelectedEngine('browser');
         } else {
-          setSelectedEngine(detectedRegion === 'CN' ? 'baidu' : 'google');
+          setSelectedEngine(savedEngine);
         }
+      } else if (!savedEngine || savedEngine === 'browser') {
+        setSelectedEngine(detectedRegion === 'CN' ? 'baidu' : 'google');
       }
     });
   }, []);
@@ -364,9 +367,10 @@ const App: React.FC = () => {
   // Search state
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedEngine, setSelectedEngine] = useState<string>(() => {
+    if (IS_EXTENSION) return localStorage.getItem('focus_tab_search_engine') || 'browser';
     const saved = localStorage.getItem('focus_tab_search_engine');
-    const engine = saved || (IS_EXTENSION ? 'browser' : 'google'); 
-    return (!IS_EXTENSION && engine === 'browser') ? 'google' : engine;
+    const engine = saved || 'google';
+    return engine === 'browser' ? 'google' : engine;
   });
   const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState<boolean>(false);
   const [isComposing, setIsComposing] = useState<boolean>(false); // 输入法组合状态
@@ -377,7 +381,15 @@ const App: React.FC = () => {
   const tooltipTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const lastPromptIdRef = useRef<string | null>(null);
+  const pageRefreshStreak = useMemo(() => initializePageRefreshStreak(), []);
+  const pageReloadCountRef = useRef(pageRefreshStreak.count);
   const snippetRequestIdRef = useRef<number>(0);
+  const lastSnippetContextRef = useRef<PerspectiveRouterContext | null>(null);
+  const returnSnippetBufferRef = useRef(new ReturnSnippetBuffer<Awaited<ReturnType<typeof generateSnippet>>>());
+  const hiddenSinceRef = useRef<number | null>(document.hidden ? Date.now() : null);
+  const snippetBusyRef = useRef(false);
+  const returnQueuedRef = useRef(false);
+  const lastSnippetOwnerRef = useRef(appState.user?.id);
   const didInitialSnippetFetchRef = useRef<boolean>(false);
 
   // Emotion & ECRA State
@@ -584,9 +596,6 @@ const App: React.FC = () => {
              console.log('[App] Auth sync to extension failed (extension might not be installed):', chrome.runtime.lastError.message);
           } else {
              console.log('[App] Auth sync to extension successful:', response);
-             if (sessionStorage.getItem('from_extension') === 'true') {
-                 setTimeout(() => window.close(), 500);
-             }
           }
         });
       } catch (e) {
@@ -660,7 +669,7 @@ const App: React.FC = () => {
 
         if (cloudResult.status === 'success') {
           cloudData = cloudResult.data as AppState;
-          requests = cloudData.requests || DEFAULT_REQUESTS;
+          requests = migrateLegacyDefaultRequests(cloudData.requests);
           isCloudSyncSafeRef.current = true;
           console.log('[App] Cloud data loaded successfully.');
         } else if (cloudResult.status === 'not_found') {
@@ -799,11 +808,13 @@ const App: React.FC = () => {
 
 
 
-  const fetchRandomSnippet = useCallback(async (bypassLimit: boolean = false, clickedEmotion?: EmotionType, isUserRefresh: boolean = false, previousEmotionOverride?: EmotionType | null) => {
-    if (isGenerating) {
-      console.warn('[App] Request rejected: isGenerating is TRUE');
+  const fetchRandomSnippet = useCallback(async (bypassLimit: boolean = false, clickedEmotion?: EmotionType, isUserRefresh: boolean = false, previousEmotionOverride?: EmotionType | null, isTabReturn = false, isPageReload = false) => {
+    if (snippetBusyRef.current) {
+      if (isTabReturn) returnQueuedRef.current = true;
+      console.warn('[App] Request rejected: generation already active');
       return;
     }
+    if (isTabReturn) returnQueuedRef.current = false;
 
     // Check usage limits before generating (unless bypassing for immediate refresh after preference save)
     if (!bypassLimit) {
@@ -892,9 +903,10 @@ const App: React.FC = () => {
     lastPromptIdRef.current = randomReq.id;
 
     const requestId = ++snippetRequestIdRef.current;
+    snippetBusyRef.current = true;
     setIsGenerating(true);
-    // Show loading while generating (prevents stale content flashes)
-    setCurrentSnippet(null);
+    // Keep the current line visible during a return; never flash a blank page.
+    if (!isTabReturn) setCurrentSnippet(null);
 
     try {
       // Increment perspective count for unauthenticated users (only if not bypassing)
@@ -921,7 +933,7 @@ const App: React.FC = () => {
       // Fetch Battery Level (Best Effort)
       let batteryLevel: number | undefined;
       // @ts-ignore
-      if (hasContextSensingConsent && typeof navigator.getBattery === 'function') {
+      if (!isTabReturn && hasContextSensingConsent && typeof navigator.getBattery === 'function') {
         try {
           // @ts-ignore
           const battery = await navigator.getBattery();
@@ -942,19 +954,34 @@ const App: React.FC = () => {
       const _chrome = (window as any).chrome;
       if (hasContextSensingConsent && typeof _chrome !== 'undefined' && _chrome.tabs) {
         try {
-          const tabs = await _chrome.tabs.query({});
-          tabCount = tabs.length;
-          audioPlaying = tabs.some((t: any) => t.audible);
-          isMuted = tabs.every((t: any) => t.mutedInfo?.muted);
-
-          const lastWindow = await _chrome.windows.getLastFocused();
-          windowState = lastWindow.state;
-          isFullscreen = lastWindow.state === 'fullscreen';
-
-          const aggregateSummary = await _chrome.runtime.sendMessage({ type: 'GET_CONTEXT_SUMMARY' });
-          tabSwitches10m = typeof aggregateSummary?.tabSwitches10m === 'number'
-            ? aggregateSummary.tabSwitches10m
-            : undefined;
+          // One slow extension API must not hold up the return transition.
+          let sensorTimer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const readings = await Promise.race([
+              Promise.allSettled([
+                _chrome.tabs.query({}),
+                _chrome.windows.getLastFocused(),
+                _chrome.runtime.sendMessage({ type: 'GET_CONTEXT_SUMMARY' }),
+              ]),
+              new Promise<undefined>(resolve => { sensorTimer = setTimeout(() => resolve(undefined), isTabReturn ? 120 : 500); }),
+            ]);
+            if (readings) {
+              const [tabsResult, windowResult, summaryResult] = readings;
+              if (tabsResult.status === 'fulfilled') {
+                const tabs = tabsResult.value;
+                tabCount = tabs.length;
+                audioPlaying = tabs.some((tab: any) => tab.audible);
+                isMuted = tabs.every((tab: any) => tab.mutedInfo?.muted);
+              }
+              if (windowResult.status === 'fulfilled') {
+                windowState = windowResult.value.state;
+                isFullscreen = windowResult.value.state === 'fullscreen';
+              }
+              if (summaryResult.status === 'fulfilled') {
+                tabSwitches10m = typeof summaryResult.value?.tabSwitches10m === 'number' ? summaryResult.value.tabSwitches10m : undefined;
+              }
+            }
+          } finally { clearTimeout(sensorTimer); }
         } catch (e) {
           console.warn('[App] Browser extension API access failed', e);
         }
@@ -962,7 +989,9 @@ const App: React.FC = () => {
       // Refresh streaks are session-local and expire after three quiet minutes.
       // We intentionally do not report page-local mouse/keyboard inactivity as
       // system idle: a newly opened tab cannot prove the user was away.
-      if (isUserRefresh) {
+      if (isPageReload) {
+        pageReloadCountRef.current = advanceRefreshStreak().count;
+      } else if (isUserRefresh) {
         if (Date.now() - lastManualRefreshAtRef.current > 3 * 60 * 1000) {
           sessionRefreshCountRef.current = 0;
         }
@@ -974,6 +1003,7 @@ const App: React.FC = () => {
 
       // Calculate Router Context
       const now = new Date();
+      const recentEmotionLog = getMostRecentEmotionLog();
       const context: any = {
         local_time: now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
         local_date: getLocalDateKey(now.getTime()),
@@ -983,19 +1013,24 @@ const App: React.FC = () => {
         day_kind: now.getDay() === 0 || now.getDay() === 6 ? 'rest_day' : 'workday',
         session_count_today: getSessionCountToday(history),
         refresh_count_session: sessionRefreshCountRef.current, // now has correct post-increment value
-        consecutiveClicks: isUserRefresh ? sessionRefreshCountRef.current : 1,
+        consecutiveClicks: isPageReload ? pageReloadCountRef.current : isUserRefresh ? sessionRefreshCountRef.current : 1,
         isManualRefresh: isUserRefresh,
-        trigger: clickedEmotion ? 'emotion_click' : isUserRefresh ? 'manual_refresh' : 'initial_open',
+        isPageReload,
+        page_reload_count_session: isPageReload ? pageReloadCountRef.current : 0,
+        trigger: clickedEmotion ? 'emotion_click' : isUserRefresh ? 'manual_refresh' : isTabReturn ? 'tab_return' : isPageReload ? 'page_reload' : 'initial_open',
         isNewUser: history.length < 10,
-        first_open_today: pageOpenContext.firstOpenToday,
-        minutes_since_previous_open: pageOpenContext.previousOpenAt
+        first_open_today: isTabReturn ? false : pageOpenContext.firstOpenToday,
+        minutes_since_previous_open: isTabReturn && hiddenSinceRef.current !== null
+          ? Math.floor((Date.now() - hiddenSinceRef.current) / 60000)
+          : pageOpenContext.previousOpenAt
           ? Math.floor((pageOpenContext.openedAt - pageOpenContext.previousOpenAt) / 60000)
           : undefined,
         session_duration_minutes: Math.floor((Date.now() - pageOpenContext.openedAt) / 60000),
         context_observed_at: Date.now(),
         previous_emotion: previousEmotionOverride !== undefined
             ? previousEmotionOverride
-            : (lastClickedEmotion || undefined),
+            : recentEmotionLog?.emotionType,
+        previous_emotion_at: previousEmotionOverride === undefined ? recentEmotionLog?.timestamp : undefined,
         minutes_since_last: getMinutesSinceLast(history),
         late_night_streak: getLateNightStreak(history),
         work_mode_disabled: false,
@@ -1028,13 +1063,30 @@ const App: React.FC = () => {
       }
       context.selectedPersona = appState.selectedPersona || 'soulmate';
 
-      const response = await generateSnippet(context, isUserRefresh);
+      lastSnippetContextRef.current = context;
+      let prepared: Awaited<ReturnType<typeof generateSnippet>> | undefined;
+      if (isTabReturn) {
+        console.debug('[PerspectiveReturn] Refreshing after tab return.');
+        const state = resolveCompanionState(context);
+        const pending = returnSnippetBufferRef.current.take(state.stateFingerprint);
+        if (pending) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          prepared = await Promise.race([pending, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 80); })]);
+          clearTimeout(timer);
+          if (prepared && (!prepared.plan.cached_item || !validatePerspectiveCandidate(prepared.plan.cached_item, state, loadHistory()).valid)) prepared = undefined;
+        }
+      } else {
+        returnSnippetBufferRef.current.clear();
+      }
+      if (isTabReturn) console.debug('[PerspectiveReturn]', prepared ? 'Using prepared line.' : 'Fresh state: applying fast first-paint budget.');
+      const response = prepared || await generateSnippet(context, isUserRefresh, undefined, undefined, isTabReturn ? { firstPaintBudgetMs: 300 } : undefined);
       const result = response.text;
       const plan = response.plan;
-      setCurrentNamespace(response.namespace || null);
-
       // Only apply the latest in-flight request result
       if (requestId !== snippetRequestIdRef.current) return;
+      // A speculative/hidden result is never counted as displayed.
+      if (document.hidden || returnQueuedRef.current) return;
+      setCurrentNamespace(response.namespace || null);
 
       console.log('[App] Generated perspective:', result.substring(0, 50));
 
@@ -1051,6 +1103,7 @@ const App: React.FC = () => {
         openerTag: plan?.cached_item?.opener_tag,
         sentenceShape: plan?.cached_item?.sentence_shape,
         stateFingerprint: plan?.state_fingerprint,
+        environmentFingerprint: plan?.environment_fingerprint,
         promptVersion: plan?.prompt_version,
         timeBlock: plan?.time_block,
         // Hack: infer track from style mapping if backend isn't sending it directly yet
@@ -1086,10 +1139,61 @@ const App: React.FC = () => {
       addToast('Failed to generate perspective', 'error');
     } finally {
       if (requestId === snippetRequestIdRef.current) {
+        snippetBusyRef.current = false;
         setIsGenerating(false);
       }
     }
-  }, [appState, contextSensingConsent, reportDwellTime, isAuthenticated, showInlineGuidance, hasLocalPreference, isGenerating, pageOpenContext]);
+  }, [appState, contextSensingConsent, reportDwellTime, isAuthenticated, showInlineGuidance, hasLocalPreference, pageOpenContext]);
+
+  const latestFetchSnippetRef = useRef(fetchRandomSnippet);
+  latestFetchSnippetRef.current = fetchRandomSnippet;
+
+  useEffect(() => {
+    returnSnippetBufferRef.current.clear();
+    const previous = lastSnippetContextRef.current;
+    lastSnippetContextRef.current = lastSnippetOwnerRef.current === appState.user?.id && previous ? {
+      ...previous, language: appState.language, selectedPersona: appState.selectedPersona || 'soulmate',
+      custom_themes: appState.requests.filter(request => request.active).map(request => request.prompt),
+      allow_context_sensing: contextSensingConsent === 'granted',
+    } : null;
+    lastSnippetOwnerRef.current = appState.user?.id;
+  }, [appState.language, appState.selectedPersona, appState.requests, appState.user?.id, contextSensingConsent]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        hiddenSinceRef.current = Date.now();
+        const previous = lastSnippetContextRef.current;
+        if (!previous) return;
+        const now = new Date();
+        const context: PerspectiveRouterContext = {
+          ...previous, trigger: 'tab_return', clickedEmotion: undefined,
+          isManualRefresh: false, bypassPool: false, consecutiveClicks: 1,
+          first_open_today: false,
+          local_time: now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
+          local_date: getLocalDateKey(now.getTime()), weekday: now.getDay(),
+          is_weekend: [0, 6].includes(now.getDay()),
+          day_kind: [0, 6].includes(now.getDay()) ? 'rest_day' : 'workday',
+          minutes_since_previous_open: 0,
+          context_observed_at: now.getTime(), recent_history: loadHistory(),
+        };
+        const key = resolveCompanionState(context).stateFingerprint;
+        console.debug('[PerspectiveReturn] Preparing one background line.');
+        returnSnippetBufferRef.current.prepare(key, () => generateSnippet(context, false, undefined, 1, { waitForModel: true }));
+      } else if (hiddenSinceRef.current !== null) {
+        void latestFetchSnippetRef.current(true, undefined, false, undefined, true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { document.removeEventListener('visibilitychange', onVisibility); returnSnippetBufferRef.current.clear(); };
+  }, []);
+
+  useEffect(() => {
+    if (!isGenerating && returnQueuedRef.current && !document.hidden) {
+      returnQueuedRef.current = false;
+      void latestFetchSnippetRef.current(true, undefined, false, undefined, true);
+    }
+  }, [isGenerating]);
 
   const renderSnippet = (text: string) => {
     const parts = text.split(/\[h\](.*?)\[\/h\]/g);
@@ -1452,7 +1556,7 @@ const App: React.FC = () => {
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '600 10px "Inter", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('NEW PERSPECTIVE', width / 2 - buttonSpacing / 2, buttonY + buttonHeight / 2 + 3);
+    ctx.fillText(t('app.new_perspective'), width / 2 - buttonSpacing / 2, buttonY + buttonHeight / 2 + 3);
 
     // "SHARE QUOTE" button
     ctx.fillStyle = '#FFFFFF';
@@ -1851,7 +1955,7 @@ const App: React.FC = () => {
 
     if (didInitialSnippetFetchRef.current === false) {
       didInitialSnippetFetchRef.current = true;
-      fetchRandomSnippet();
+      fetchRandomSnippet(false, undefined, false, undefined, false, pageRefreshStreak.isReload);
     }
 
     if (!isUserContextChecking && !appState.user) {
@@ -2304,6 +2408,7 @@ const App: React.FC = () => {
                     ${(isCompassHovered && !isEmotionFrozen) ? 'opacity-0 scale-95 pointer-events-none' : 'opacity-100 scale-100'}`}
                       >
                         <button
+                          title={t('app.new_perspective_desc')}
                           onClick={() => fetchRandomSnippet(false, undefined, true)}
                           disabled={isGenerating || isEmotionFrozen}
                           className={`w-[280px] h-[64px] rounded-full font-bold uppercase tracking-[0.2em] text-[11px] shadow-xl shadow-black/5 flex items-center justify-center transition-all
@@ -2319,7 +2424,7 @@ const App: React.FC = () => {
                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                               </svg>
                             )}
-                            <span>NEW PERSPECTIVE</span>
+                            <span>{t('app.new_perspective')}</span>
                           </div>
                         </button>
 

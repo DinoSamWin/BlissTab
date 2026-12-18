@@ -54,8 +54,8 @@ const ExtensionInstallPrompt: React.FC<ExtensionInstallPromptProps> = ({ theme }
     const handleDownload = () => {
         // Trigger file download
         const link = document.createElement('a');
-        link.href = '/focustab.crx';
-        link.download = 'focustab.crx';
+        link.href = '/downloads/startlytab-extension.zip';
+        link.download = 'startlytab-extension.zip';
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);

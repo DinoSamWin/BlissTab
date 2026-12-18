@@ -87,6 +87,24 @@ const FamiliarScenarios: React.FC = () => {
     const nextPersona = PERSONAS[nextIndex];
     const currentPersona = PERSONAS[currentIndex];
 
+    // Optimization: Only load images when they are about to be shown to save network payload
+    const [loadedIndices, setLoadedIndices] = useState<boolean[]>(() => {
+        const initial = new Array(PERSONAS.length).fill(false);
+        initial[0] = true;
+        initial[1] = true; // preload the next one
+        return initial;
+    });
+
+    useEffect(() => {
+        setLoadedIndices(prev => {
+            if (prev[currentIndex] && prev[nextIndex]) return prev;
+            const next = [...prev];
+            next[currentIndex] = true;
+            next[nextIndex] = true;
+            return next;
+        });
+    }, [currentIndex, nextIndex]);
+
     return (
         <section
             id="familiar"
@@ -154,7 +172,7 @@ const FamiliarScenarios: React.FC = () => {
                                 >
                                     {/* max-w-none is CRITICAL: it bypasses Tailwind's max-width: 100% so the image isn't compressed! */}
                                     <img
-                                        src={persona.bgImage}
+                                        src={loadedIndices[index] ? persona.bgImage : ''}
                                         alt=""
                                         aria-hidden="true"
                                         className="absolute top-0 left-0 max-w-none h-full w-auto block"
@@ -226,7 +244,7 @@ const FamiliarScenarios: React.FC = () => {
                                         className={`absolute inset-0 transition-opacity duration-700 ease-in-out rounded-[12rem] overflow-hidden shadow-2xl ${isActive ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'}`}
                                     >
                                         <img
-                                            src={persona.image}
+                                            src={loadedIndices[index] ? persona.image : ''}
                                             alt={persona.altDesc}
                                             loading="lazy"
                                             className="w-full h-full object-cover object-center"
@@ -298,7 +316,7 @@ const FamiliarScenarios: React.FC = () => {
                                         aria-hidden={!isActive}
                                         className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${isActive ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'}`}
                                     >
-                                        <img src={persona.image} alt={persona.altDesc} loading="lazy" className="w-full h-full object-cover object-center" />
+                                        <img src={loadedIndices[index] ? persona.image : ''} alt={persona.altDesc} loading="lazy" className="w-full h-full object-cover object-center" />
                                         <div className="absolute inset-x-0 bottom-0 h-[40%] bg-gradient-to-t from-black/85 to-transparent" />
                                         <figcaption className="absolute bottom-8 left-0 w-full text-center z-10 flex flex-col">
                                             <strong className="text-white text-2xl font-medium serif tracking-wide mb-0.5">{persona.name}</strong>

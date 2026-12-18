@@ -6,7 +6,7 @@ import { determineSubscriptionTier } from './subscriptionService';
  */
 export const SUBSCRIPTION_LIMITS = {
   GATEWAYS: {
-    FREE: 5,
+    FREE: 100,
     SUBSCRIBED: Infinity,
   },
   INTENTIONS: {
@@ -64,7 +64,7 @@ export function canGeneratePerspective(state: AppState): { allowed: boolean; rea
 
 /**
  * Check if user can add a new gateway
- * Single source of truth: Free users get 5 gateways, subscribed get unlimited
+ * Single source of truth: Free users get 100 gateways, subscribed or redeemed users get unlimited
  */
 export function canAddGateway(state: AppState): { allowed: boolean; reason?: string } {
   const tier = getSubscriptionTier(state);
@@ -138,4 +138,3 @@ export function incrementPerspectiveCount(): number {
 export function resetPerspectiveCount(): void {
   localStorage.removeItem('perspectiveCount');
 }
-

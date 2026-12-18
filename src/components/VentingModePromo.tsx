@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { requestAiCompletion } from '../services/aiApiService';
 
 const SUGGESTED_INPUTS = [
     "My manager needs everything 'EOD'...",
@@ -101,33 +102,13 @@ const VentingModePromo: React.FC<VentingModePromoProps> = ({ onRequireLogin }) =
                 setIsGenerating(false);
             }, 1200);
         } else {
-            // Custom Input - Call DeepSeek
+            // Custom Input - Call the server-side AI proxy
             try {
-                const deepseekKey = (import.meta.env as any)?.VITE_DEEPSEEK_API_KEY || (import.meta.env as any)?.VITE_SILICONFLOW_API_KEY || (import.meta.env as any)?.VITE_ZHIPUAI_API_KEY;
-
-                let apiBase = 'https://api.deepseek.com';
-                let model = 'deepseek-chat';
-
-                if (!deepseekKey && (import.meta.env as any)?.VITE_SILICONFLOW_API_KEY) {
-                    apiBase = 'https://api.siliconflow.cn/v1';
-                    model = 'deepseek-ai/DeepSeek-V3';
-                } else if (!deepseekKey && (import.meta.env as any)?.VITE_ZHIPUAI_API_KEY) {
-                    apiBase = 'https://open.bigmodel.cn/api/paas/v4';
-                    model = 'glm-4-flash';
-                }
-
-                if (!deepseekKey) throw new Error("No API key available");
-
-                const res = await fetch(`${apiBase}/chat/completions`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${deepseekKey}` },
-                    body: JSON.stringify({
-                        model: model,
-                        messages: [
-                            { role: 'system', content: 'You are a highly empathetic, concise anti-anxiety buddy. The user is venting about work or life. Reply in 1 or 2 short sentences. Be validating, somewhat witty, and encourage them to take a break or let it go. DO NOT give generic advice. Keep it under 25 words. Reply in the same language the user uses.' },
-                            { role: 'user', content: trimmedInput }
-                        ]
-                    })
+                const res = await requestAiCompletion({
+                    messages: [
+                        { role: 'system', content: 'You are a highly empathetic, concise anti-anxiety buddy. The user is venting about work or life. Reply in 1 or 2 short sentences. Be validating, somewhat witty, and encourage them to take a break or let it go. DO NOT give generic advice. Keep it under 25 words. Reply in the same language the user uses.' },
+                        { role: 'user', content: trimmedInput }
+                    ]
                 });
 
                 if (!res.ok) throw new Error("API error");

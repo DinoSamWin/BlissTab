@@ -1,3 +1,5 @@
+import { buildDeliveryPlan, canOfferStateGuess } from '../perspectiveMemoryService';
+import { buildConversationMemory, PERSPECTIVE_COOLDOWNS } from '../perspectiveMemoryService';
 import { PerspectiveContentTrack, PerspectiveHistory } from '../../types';
 import { EngineInput, NoveltyPlan, ResponseStrategy, SceneResolution } from './types';
 
@@ -225,12 +227,13 @@ export function buildNoveltyPlan(
   strategy: ResponseStrategy,
   history: PerspectiveHistory[] = []
 ): NoveltyPlan {
-  const allowedTracks = allowedTracksFor(input, resolution, strategy);
-  const recentTracks = history
+  const allowedTracks = allowedTracksFor(input, resolution, strategy).filter(track => track !== 'poetic_glimpse');
+  const coolingHistory = history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.topic);
+  const recentTracks = coolingHistory
     .slice(0, 5)
     .map(item => item.contentTrack)
     .filter((track): track is PerspectiveContentTrack => !!track);
-  const recentDailyTracks = recentDailyOpeningTracks(history, input.localDate);
+  const recentDailyTracks = recentDailyOpeningTracks(coolingHistory, input.localDate);
   const tracksOnCooldown = new Set([...recentTracks, ...recentDailyTracks]);
   const seed = hashString([
     input.localDate,
@@ -251,15 +254,20 @@ export function buildNoveltyPlan(
   const targetTrack = allowedTracks[selectedIndex];
 
   return {
+    cacheFillTracks: [],
+    recentProductivityCount: history.slice(0, 5).filter(entry => /工作|任务|待办|效率/.test(entry.text)).length,
+    deliveryPlan: buildDeliveryPlan(history),
+    conversationMemory: buildConversationMemory(history),
+    allowStateGuess: !input.clickedEmotion && seed % 5 === 0 && canOfferStateGuess(history),
     targetTrack,
     allowedTracks: [targetTrack, ...allowedTracks.filter(track => track !== targetTrack)],
-    avoidSemanticCores: recentUnique(history, 'semanticCore', 12).slice(0, 6),
+    avoidSemanticCores: recentUnique(history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.semanticCore), 'semanticCore', 24).slice(0, 12),
     avoidActions: recentUnique(history, 'actionTag', 6).slice(0, 4),
     avoidObjects: recentUnique(history, 'objectTag', 5).slice(0, 4),
     avoidMetaphors: recentUnique(history, 'metaphorTag', 6).slice(0, 4),
     avoidOpeners: recentUnique(history, 'openerTag', 5).slice(0, 3),
     avoidSentenceShapes: recentUnique(history, 'sentenceShape', 4).slice(0, 3),
-    recentTexts: history.slice(0, 3).map(item => item.text.slice(0, 48)),
+    recentTexts: history.filter(entry => Date.now() - entry.timestamp < PERSPECTIVE_COOLDOWNS.similarText).slice(0, 8).map(item => item.text.slice(0, 72)),
     rotationReason: tracksOnCooldown.size > 0
       ? `rotated_away_from:${[...tracksOnCooldown].join(',')}`
       : `daily_scene_seed:${seed % 997}`

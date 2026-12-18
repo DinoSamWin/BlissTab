@@ -25,18 +25,29 @@ export const useSEO = ({ title, description, keywords, canonical, ogType = 'webs
       element.setAttribute('content', content);
     };
 
+    const removeMetaTag = (name: string, attrName: string = 'name') => {
+      document.querySelector(`meta[${attrName}="${name}"]`)?.remove();
+    };
+
+    const currentPath = window.location.pathname.replace(/\/$/, '') || '/';
+    const finalCanonical = canonical || `https://www.startlytab.com${currentPath}`;
+
     // 3. Standard Meta Tags
     updateMetaTag('description', description);
     if (keywords) updateMetaTag('keywords', keywords);
-    updateMetaTag('robots', 'index, follow');
+    else removeMetaTag('keywords');
+    updateMetaTag('robots', 'index, follow, max-image-preview:large');
 
     // 4. Open Graph Tags (Facebook/LinkedIn/Discord)
     updateMetaTag('og:title', title, 'property');
     updateMetaTag('og:description', description, 'property');
     updateMetaTag('og:type', ogType, 'property');
-    updateMetaTag('og:url', window.location.href, 'property');
+    updateMetaTag('og:site_name', 'StartlyTab', 'property');
+    updateMetaTag('og:url', finalCanonical, 'property');
     if (ogImage) {
       updateMetaTag('og:image', ogImage, 'property');
+    } else {
+      removeMetaTag('og:image', 'property');
     }
 
     // 5. Twitter Card Tags
@@ -45,13 +56,12 @@ export const useSEO = ({ title, description, keywords, canonical, ogType = 'webs
     updateMetaTag('twitter:description', description);
     if (ogImage) {
       updateMetaTag('twitter:image', ogImage);
+    } else {
+      removeMetaTag('twitter:image');
     }
 
     // 6. Update Canonical Link
     // Ensure we always use the preferred www. domain and strip trailing slashes for consistency
-    const currentPath = window.location.pathname.replace(/\/$/, '') || '/';
-    const finalCanonical = canonical || `https://www.startlytab.com${currentPath}`;
-    
     let linkCanonical = document.querySelector('link[rel="canonical"]');
     if (!linkCanonical) {
       linkCanonical = document.createElement('link');

@@ -1,39 +1,21 @@
-type AiMessage = {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
-};
+import type { AiCompletionPayload } from './aiTypes';
+import { requestLocalAiCompletion } from './localAiCompletionService';
+import { getLocalAiStatus, startLocalAiWarmup } from './localGemmaService';
+export type { AiCompletionPayload, AiMessage } from './aiTypes';
 
-type AiCompletionPayload = {
-  messages: AiMessage[];
-  temperature?: number;
-  max_tokens?: number;
-  stream?: boolean;
-  response_format?: { type: 'json_object' };
-  purpose?: 'perspective' | 'deep_care' | 'private_chat';
-};
-
-export async function requestAiCompletion(
-  payload: AiCompletionPayload,
-  signal?: AbortSignal
-): Promise<Response> {
-  const functionsUrl = import.meta.env.VITE_SUPABASE_FUNCTIONS_URL || '';
-  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-  if (!functionsUrl) {
-    throw new Error('AI proxy is not configured.');
+/** Use the server API during first download; subsequent ready calls stay local.
+ * A failure never cancels the shared background model download. */
+export async function requestAiCompletion(payload: AiCompletionPayload, signal?: AbortSignal): Promise<Response> {
+  signal?.throwIfAborted();
+  startLocalAiWarmup();
+  if (getLocalAiStatus().state === 'ready') {
+    try { return await requestLocalAiCompletion(payload, signal); }
+    catch (error) { if (signal?.aborted) throw error; }
   }
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (anonKey) {
-    headers.apikey = anonKey;
-    headers.Authorization = `Bearer ${anonKey}`;
-  }
-
-  return fetch(`${functionsUrl.replace(/\/$/, '')}/ai-proxy`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-    signal,
+  const isExtension = globalThis.location?.protocol === 'chrome-extension:';
+  const endpoint = isExtension ? 'https://www.startlytab.com/api/ai' : '/api/ai';
+  return fetch(endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload), signal,
   });
 }

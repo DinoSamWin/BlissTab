@@ -1,7 +1,7 @@
 
 import { QuickLink, SnippetRequest } from './types';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.11';
 
 export const BRAND_CONFIG = {
   name: 'StartlyTab',
@@ -44,11 +44,32 @@ export const DEFAULT_LINKS: QuickLink[] = [
 ];
 
 export const DEFAULT_REQUESTS: SnippetRequest[] = [
+  { id: 'r1', prompt: 'A concrete work perspective that reduces pressure without pushing productivity', active: true },
+  { id: 'r2', prompt: 'A warm everyday observation from a familiar, caring friend', active: true },
+  { id: 'r3', prompt: 'A light and specific reminder about ordinary life beyond work', active: true },
+  { id: 'r4', prompt: 'Occasionally use one clear poetic image rooted in daily life', active: true }
+];
+
+const LEGACY_DEFAULT_REQUESTS: SnippetRequest[] = [
   { id: 'r1', prompt: 'A short productivity tip for office workers', active: true },
   { id: 'r2', prompt: 'A calm, philosophical morning reflection', active: true },
   { id: 'r3', prompt: 'A funny one-line joke about software engineering', active: true },
   { id: 'r4', prompt: 'A beautiful, short quote about creativity', active: true }
 ];
+
+/** Preserve user-authored intentions while upgrading the original four defaults. */
+export function migrateLegacyDefaultRequests(requests: SnippetRequest[] | undefined): SnippetRequest[] {
+  if (!Array.isArray(requests)) return DEFAULT_REQUESTS;
+
+  const isUnchangedLegacySet = requests.length === LEGACY_DEFAULT_REQUESTS.length
+    && LEGACY_DEFAULT_REQUESTS.every((legacy) => requests.some((request) => (
+      request.id === legacy.id
+      && request.prompt === legacy.prompt
+      && request.active === legacy.active
+    )));
+
+  return isUnchangedLegacySet ? DEFAULT_REQUESTS : requests;
+}
 
 export const LOCALIZED_FALLBACKS: Record<string, string[]> = {
   'English': [

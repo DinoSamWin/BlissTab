@@ -1,0 +1,30 @@
+name: Verify and publish extension
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Shanghai
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify release version
+        run: node -e "if ('v' + JSON.parse(require('fs').readFileSync('public/manifest.json')).version !== process.env.GITHUB_REF_NAME) process.exit(1)"
+      - run: npm ci
+      - run: npm run typecheck:release && npm run test:engine && npm run test:local-ai
+      - run: npm run build && npm run build:extension
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum startlytab-extension.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" startlytab-extension.zip SHA256SUMS.txt --verify-tag --title "StartlyTab $GITHUB_REF_NAME" --notes-file docs/releases/1.0.11.md

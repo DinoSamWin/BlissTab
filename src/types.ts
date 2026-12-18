@@ -117,9 +117,10 @@ export type PerspectiveContentTrack =
   | 'sensory_reset'
   | 'permission_pause'
   | 'object_humor'
+  | 'philosophical_zoom_out'
   | 'unexpected_perspective';
 
-export type PerspectiveTrigger = 'initial_open' | 'manual_refresh' | 'emotion_click' | 'background_refill';
+export type PerspectiveTrigger = 'initial_open' | 'manual_refresh' | 'emotion_click' | 'background_refill' | 'tab_return' | 'page_reload';
 
 export type ConfirmedWorkStatus = 'workplace_arrival' | 'working' | 'off_work' | 'overtime';
 
@@ -149,7 +150,16 @@ export interface TrackAffinity {
 }
 
 
+export interface PerspectiveMemoryProfile {
+  topics: string[];
+  attitude: string;
+  tone: string;
+  expression: string;
+  opener: string;
+}
+
 export interface PerspectiveHistory {
+  memoryProfile?: PerspectiveMemoryProfile;
   text: string;
   timestamp: number; // Unix timestamp in milliseconds
   promptId: string;
@@ -168,6 +178,7 @@ export interface PerspectiveHistory {
   openerTag?: string;
   sentenceShape?: string;
   stateFingerprint?: string;
+  environmentFingerprint?: string;
   promptVersion?: string;
   timeBlock?: string;
 }
@@ -202,6 +213,9 @@ export interface PerspectiveRouterContext {
   battery_level?: number;
   // V7.0 Emotion & ECRA Context
   clickedEmotion?: EmotionType;
+  /** Most recent explicit emotion, used only for transition/follow-up rules. */
+  previous_emotion?: EmotionType;
+  previous_emotion_at?: number;
   emotionalBaseline?: number;
   bypassPool?: boolean;
   historyKeywords?: string[];
@@ -222,6 +236,9 @@ export interface PerspectiveRouterContext {
   allow_context_sensing?: boolean;
   trigger?: PerspectiveTrigger;
   isManualRefresh?: boolean;
+  isPageReload?: boolean;
+  /** Set by the cache router when a materially new environment is entered. */
+  isNewEnvironment?: boolean;
 
   // V3 Routing & Strategy Context
   isNewUser?: boolean;
@@ -244,6 +261,7 @@ export interface PerspectivePoolItem {
   opener_tag?: string;
   sentence_shape?: string;
   state_fingerprint?: string;
+  environment_fingerprint?: string;
   prompt_version?: string;
   generated_at?: number;
 }
@@ -260,6 +278,10 @@ export interface PerspectivePlan {
   full_system_prompt?: string;
   full_user_prompt?: string;
   state_fingerprint?: string;
+  environment_fingerprint?: string;
+  environment_changed?: boolean;
+  environment_change_reason?: 'first_observation' | 'same_environment' | 'environment_changed' | 'significant_time_gap';
+  generation_source?: 'cache' | 'network' | 'fallback';
   content_track?: PerspectiveContentTrack;
   prompt_version?: string;
   time_block?: string;

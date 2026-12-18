@@ -1,0 +1,7 @@
+{
+  "model": "gemma3-1b-it-q4f16_1-MLC",
+  "webllm": "0.2.87",
+  "weightsRevision": "0f6103ed635931ff91a95db543365f0a77cbfb7d",
+  "programSource": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/gemma3-1b-it-q4f16_1_cs512-webgpu.wasm",
+  "programSha256": "2b51f4ed1839fb766c9642c11bedd86ab87b30160300f03242be6e5b0042c49d"
+}

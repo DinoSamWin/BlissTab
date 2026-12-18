@@ -1,6 +1,7 @@
 import path from 'path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { localGemmaRuntime } from './scripts/local-ai-vite-plugin';
 
 export default defineConfig(({ mode }) => {
   return {
@@ -15,37 +16,29 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       react(),
-      {
-        name: 'compliance-fix',
-        transform(code, id) {
-          // ONLY apply URL obfuscation when building the Chrome Extension.
-          // In web (dev/Vercel), these real URLs are needed for signInWithPopup to work.
-          // Running this in web mode causes Firebase Auth to silently hang.
-          if (mode !== 'extension') return null;
-
-          // Replace sensitive URLs that trigger "Remote Hosted Code" warnings in Chrome Store review
-          if (id.includes('firebase') || id.includes('node_modules')) {
-            return {
-              code: code
-                .replace(/https:\/\/apis\.google\.com\/js\/api\.js/g, 'https://apis.google.com/js/api_compliant.js')
-                .replace(/https:\/\/www\.google\.com\/recaptcha\/api\.js/g, 'https://www.google.com/recaptcha/api_compliant.js')
-                .replace(/https:\/\/www\.google\.com\/recaptcha\/enterprise\.js/g, 'https://www.google.com/recaptcha/enterprise_compliant.js'),
-              map: null
-            };
-          }
-          return null;
-        }
-      }
+      localGemmaRuntime()
     ],
+    worker: {
+      format: 'es',
+      plugins: () => [localGemmaRuntime()],
+    },
     resolve: {
-      alias: {
-        '@': path.resolve(__dirname, './src'),
-        ...(mode === 'extension' ? {
-          'firebase/auth': 'firebase/auth/web-extension'
-        } : {})
-      }
+      alias: [
+        { find: '@', replacement: path.resolve(__dirname, './src') },
+        ...(mode === 'extension' ? [
+          {
+            find: /^firebase\/app$/,
+            replacement: path.resolve(__dirname, './src/shims/firebase-app-extension.ts')
+          },
+          {
+            find: /^firebase\/auth(?:\/web-extension)?$/,
+            replacement: path.resolve(__dirname, './src/shims/firebase-auth-extension.ts')
+          }
+        ] : [])
+      ]
     },
     build: {
+      outDir: mode === 'extension' ? 'dist_extension' : 'dist',
       rollupOptions: {
         input: {
           main: path.resolve(__dirname, 'index.html'),
@@ -58,6 +51,9 @@ export default defineConfig(({ mode }) => {
           assetFileNames: 'assets/[name].[ext]',
           manualChunks: (id) => {
             if (id.includes('node_modules')) {
+              if (id.includes('@mlc-ai/web-llm') || id.includes('/loglevel/')) {
+                return 'vendor-local-gemma';
+              }
               if (id.includes('firebase')) {
                 return 'vendor-firebase';
               }

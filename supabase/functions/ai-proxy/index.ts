@@ -29,7 +29,7 @@ function hasExpectedPromptContract(
       && messages[0].role === 'system'
       && messages[0].content.startsWith('You are StartlyTab')
       && messages[1].role === 'user'
-      && messages[1].content.includes('"prompt_version":"context-loop-v1.2.0"');
+      && messages[1].content.includes('"prompt_version":"workday-companion-v2.2.0"');
   }
   if (purpose === 'deep_care') {
     return messages.length === 1
@@ -264,7 +264,7 @@ Deno.serve(async (req) => {
       clearTimeout(timeout);
     }
 
-    let responseBody = upstream.body;
+    let responseBody: ReadableStream<Uint8Array> | null = null;
     if (body.stream === true && upstream.body) {
       responseBody = instrumentUsageStream(upstream.body, purpose);
     } else {
@@ -273,6 +273,7 @@ Deno.serve(async (req) => {
       } catch {
         // Upstream error bodies are returned to the caller unchanged.
       }
+      responseBody = upstream.body;
     }
 
     return new Response(responseBody, {
