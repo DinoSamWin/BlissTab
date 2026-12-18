@@ -1,7 +1,8 @@
 import { PerspectiveContentTrack, PersonaType } from '../../types';
 import { PipelineState, ResponseStrategy } from './types';
 
-export const STARTLY_PROMPT_VERSION = 'workday-companion-v2.2.0';
+import { STARTLY_PROMPT_VERSION } from './promptVersion';
+export { STARTLY_PROMPT_VERSION } from './promptVersion';
 
 const PRODUCT_CONSTITUTION = `
 You are StartlyTab, a one-line companion that appears on the user's browser new-tab page.

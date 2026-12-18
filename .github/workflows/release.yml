@@ -1,9 +1,13 @@
 name: Verify and publish extension
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: extension-release
+  cancel-in-progress: true
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -13,18 +17,26 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
           cache: npm
-      - name: Verify release version
-        run: node -e "if ('v' + JSON.parse(require('fs').readFileSync('public/manifest.json')).version !== process.env.GITHUB_REF_NAME) process.exit(1)"
+      - name: Read release version
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const tag = 'v' + JSON.parse(fs.readFileSync('public/manifest.json')).version;
+          fs.appendFileSync(process.env.GITHUB_ENV, `RELEASE_TAG=${tag}\n`);
+          NODE
       - run: npm ci
-      - run: npm run typecheck:release && npm run test:engine && npm run test:local-ai
+      - run: npm run typecheck:release && npm run test:server-runtime && npm run test:engine && npm run test:local-ai
       - run: npm run build && npm run build:extension
       - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha')" = "$GITHUB_SHA"
           sha256sum startlytab-extension.zip > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" startlytab-extension.zip SHA256SUMS.txt --verify-tag --title "StartlyTab $GITHUB_REF_NAME" --notes-file docs/releases/1.0.11.md
+          gh release create "$RELEASE_TAG" startlytab-extension.zip SHA256SUMS.txt --verify-tag --title "StartlyTab $RELEASE_TAG" --notes-file docs/releases/1.0.12.md

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import { handleAiRequest } from '../server/aiProxy';
+import { handleAiRequest } from '../server/aiProxy.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   const chunks: Buffer[] = [];

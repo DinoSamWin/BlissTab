@@ -165,9 +165,9 @@ const LandingOptimization: React.FC<LandingOptimizationProps> = ({ onRequireLogi
 
                     {!isExtension && (
                         <p className="mb-8 -mt-5 text-xs text-gray-500 dark:text-gray-400 text-center">
-                            <a href="/downloads/startlytab-extension.zip" className="underline underline-offset-4">Download v1.0.11 ZIP</a>
+                            <a href="/downloads/startlytab-extension.zip" className="underline underline-offset-4">Download v1.0.12 ZIP</a>
                             {' · '}
-                            <a href="https://github.com/DinoSamWin/BlissTab/releases/tag/v1.0.11" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">Manual installation guide</a>
+                            <a href="https://github.com/DinoSamWin/BlissTab/releases/tag/v1.0.12" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">Manual installation guide</a>
                         </p>
                     )}
 

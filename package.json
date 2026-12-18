@@ -17,7 +17,8 @@
     "extension:crx": "npm run extension:prepare && crx3 -p focustab.pem -o focustab.crx dist_extension/ && cp focustab.crx public/focustab.crx",
     "build:extension": "vite build --mode extension && npm run extension:zip",
     "test:local-ai": "node --test tests/local-ai.test.mjs tests/perspective-workflow.test.mjs tests/return-snippet-buffer.test.mjs tests/ai-routing.test.mjs tests/ai-proxy.test.mjs",
-    "typecheck:release": "tsc -p tsconfig.release.json --noEmit"
+    "typecheck:release": "tsc -p tsconfig.release.json --noEmit",
+    "test:server-runtime": "node scripts/check-server-runtime.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

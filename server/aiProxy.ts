@@ -1,4 +1,4 @@
-import { STARTLY_PROMPT_VERSION } from '../src/services/perspectiveEngine/generator';
+import { STARTLY_PROMPT_VERSION } from '../src/services/perspectiveEngine/promptVersion.js';
 
 const allowedOrigins = new Set([
   'https://startlytab.com',

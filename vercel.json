@@ -73,7 +73,7 @@
   "redirects": [
     {
       "source": "/downloads/startlytab-extension.zip",
-      "destination": "https://github.com/DinoSamWin/BlissTab/releases/download/v1.0.11/startlytab-extension.zip",
+      "destination": "https://github.com/DinoSamWin/BlissTab/releases/download/v1.0.12/startlytab-extension.zip",
       "permanent": false
     }
   ]
