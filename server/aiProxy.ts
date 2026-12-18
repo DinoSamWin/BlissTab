@@ -213,26 +213,10 @@ export async function handleAiRequest(req: Request): Promise<Response> {
       ? Math.min(MAX_MAX_TOKENS, purposeLimit.maxOutputTokens, Math.max(MIN_MAX_TOKENS, Math.floor(requestedMaxTokens)))
       : DEFAULT_MAX_TOKENS;
 
-    const deepseekKey = process.env['DEEPSEEK_API_KEY'] || '';
-    const siliconKey = process.env['SILICONFLOW_API_KEY'] || '';
-    const zhipuKey = process.env['ZHIPUAI_API_KEY'] || '';
-
-    let apiKey = deepseekKey;
-    let apiBase = process.env['DEEPSEEK_API_BASE'] || 'https://api.deepseek.com';
-    let model = process.env['DEEPSEEK_MODEL'] || 'deepseek-chat';
-    let provider: 'deepseek' | 'siliconflow' | 'zhipu' = 'deepseek';
-
-    if (!apiKey && siliconKey) {
-      provider = 'siliconflow';
-      apiKey = siliconKey;
-      apiBase = process.env['SILICONFLOW_API_BASE'] || 'https://api.siliconflow.cn/v1';
-      model = process.env['SILICONFLOW_MODEL'] || 'deepseek-ai/DeepSeek-V3';
-    } else if (!apiKey && zhipuKey) {
-      provider = 'zhipu';
-      apiKey = zhipuKey;
-      apiBase = process.env['ZHIPUAI_API_BASE'] || 'https://open.bigmodel.cn/api/paas/v4';
-      model = process.env['ZHIPUAI_MODEL'] || 'glm-4-flash';
-    }
+    const apiKey = process.env['DEEPSEEK_API_KEY'] || '';
+    const apiBase = process.env['DEEPSEEK_API_BASE'] || 'https://api.deepseek.com';
+    const model = process.env['DEEPSEEK_MODEL'] || 'deepseek-chat';
+    const provider = 'deepseek';
 
     if (!apiKey) {
       return jsonResponse({ error: 'AI provider is not configured.' }, 503, headers);

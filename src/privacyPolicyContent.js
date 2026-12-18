@@ -128,7 +128,7 @@ export const privacyStorageItems = [
 
 export const privacyProviderRows = [
   {
-    party: "Cloud AI providers (DeepSeek, SiliconFlow or Zhipu, according to server configuration)",
+    party: "DeepSeek (cloud AI provider)",
     reason: "Process generation prompts and conversation text while local Gemma is downloading or unavailable. API keys stay on our server. Provider processing and retention are governed by the provider's policies.",
   },
   {

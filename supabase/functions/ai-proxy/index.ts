@@ -200,26 +200,10 @@ Deno.serve(async (req) => {
       ? Math.min(MAX_MAX_TOKENS, purposeLimit.maxOutputTokens, Math.max(MIN_MAX_TOKENS, Math.floor(requestedMaxTokens)))
       : DEFAULT_MAX_TOKENS;
 
-    const deepseekKey = Deno.env.get('DEEPSEEK_API_KEY') || '';
-    const siliconKey = Deno.env.get('SILICONFLOW_API_KEY') || '';
-    const zhipuKey = Deno.env.get('ZHIPUAI_API_KEY') || '';
-
-    let apiKey = deepseekKey;
-    let apiBase = Deno.env.get('DEEPSEEK_API_BASE') || 'https://api.deepseek.com';
-    let model = Deno.env.get('DEEPSEEK_MODEL') || 'deepseek-chat';
-    let provider: 'deepseek' | 'siliconflow' | 'zhipu' = 'deepseek';
-
-    if (!apiKey && siliconKey) {
-      provider = 'siliconflow';
-      apiKey = siliconKey;
-      apiBase = Deno.env.get('SILICONFLOW_API_BASE') || 'https://api.siliconflow.cn/v1';
-      model = Deno.env.get('SILICONFLOW_MODEL') || 'deepseek-ai/DeepSeek-V3';
-    } else if (!apiKey && zhipuKey) {
-      provider = 'zhipu';
-      apiKey = zhipuKey;
-      apiBase = Deno.env.get('ZHIPUAI_API_BASE') || 'https://open.bigmodel.cn/api/paas/v4';
-      model = Deno.env.get('ZHIPUAI_MODEL') || 'glm-4-flash';
-    }
+    const apiKey = Deno.env.get('DEEPSEEK_API_KEY') || '';
+    const apiBase = Deno.env.get('DEEPSEEK_API_BASE') || 'https://api.deepseek.com';
+    const model = Deno.env.get('DEEPSEEK_MODEL') || 'deepseek-chat';
+    const provider = 'deepseek';
 
     if (!apiKey) {
       return jsonResponse({ error: 'AI provider is not configured.' }, 503, headers);
